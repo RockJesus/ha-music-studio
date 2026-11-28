@@ -44,6 +44,6 @@ Upgrade the integration first, then hard-refresh the dashboard once so the brows
 
 ## Card source and browser state
 
-The bundled card is built from [RockJesus/ha-music](https://github.com/RockJesus/ha-music) (`card-src/`): run `npm --prefix card-src run build`, which writes `ha-music.js`, then copy it to `custom_components/ha_music_studio/www/ha-music.js`.
+The bundled card is built from [RockJesus/ha-music](https://github.com/RockJesus/ha-music/tree/v2.60.0/card-src) (`card-src/` at tag `v2.60.0`): run `npm --prefix card-src run build`, which writes `ha-music.js`, then copy it to `custom_components/ha_music_studio/www/ha-music.js`.
 
 The card keeps what you change in the players drawer (which players are shown, their order, and which floating player was removed) in browser storage only — it never rewrites the dashboard configuration it is placed on. The browser player likewise registers with Music Assistant only after you press **Connect** on the *This device* row, so opening a dashboard no longer creates a player per browser.
