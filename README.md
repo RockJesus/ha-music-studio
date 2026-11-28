@@ -1,20 +1,50 @@
+<div align="center">
+
 # HA Music Studio
 
-Home Assistant custom integration that taps Music Assistant's real-time PCM waveform and emits a compact 48-band FFT stream for the `ha-music` card.
+**Real-time spectrum, synced lyrics and full queue control for Music Assistant — with the `ha-music` Lovelace card bundled in.**
+
+把 Music Assistant 的实时频谱、歌词和播放队列搬进 Home Assistant，并附带一张开箱即用的 `ha-music` 卡片。
+
+[![Release](https://img.shields.io/github/v/release/RockJesus/ha-music-studio?style=flat-square&color=41BDF5)](https://github.com/RockJesus/ha-music-studio/releases)
+[![HACS Integration](https://img.shields.io/badge/HACS-Integration-41BDF5.svg?style=flat-square)](https://github.com/hacs/integration)
+[![Validate](https://img.shields.io/github/actions/workflow/status/RockJesus/ha-music-studio/validate.yaml?branch=master&label=HACS%20%2B%20Hassfest&style=flat-square)](https://github.com/RockJesus/ha-music-studio/actions/workflows/validate.yaml)
+[![License](https://img.shields.io/github/license/RockJesus/ha-music-studio?style=flat-square)](LICENSE)
+
+[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=RockJesus&repository=ha-music-studio&category=integration)
+
+<img src="https://raw.githubusercontent.com/RockJesus/ha-music/v2.60.0/docs/preview-cyber.webp" alt="ha-music card, cyberpunk theme" width="720">
+
+</div>
+
+---
+
+## 中文概览
+
+**集成部分**：连接 Music Assistant，把它的实时 PCM 波形压成 30fps、48 段对数频谱，连同歌词、播放队列一起通过 Home Assistant WebSocket 推给前端；同时为卡片提供一个同源的 Sendspin 中继，让浏览器可以直接在本机出声。
+
+**`ha-music` 卡片**（随集成分发，无需单独安装）：
+
+- **七套主题**：极光、赛博朋克、液态玻璃、天鹅绒、黑白、日落、海洋，顶部 / 侧边栏 / 右下角三个迷你播放器可各自配色；封面取色驱动氛围光。
+- **真实频谱**：频谱由集成从 Music Assistant 的 PCM 波形算出，卡片只负责渲染，不做 FFT、不读音频分析服务；柱状、环形进度、频谱进度条三种形态。
+- **歌词**：由集成调用 Music Assistant 原生歌词接口并解析 LRC，带当前行高亮、逐行填充、±0.5 秒偏移与跨页面悬浮窗。
+- **自适应布局**：`full` / `compact` / `mini` 三档，按卡片宽高自动切换，sections 视图里随格子填满，不出现裁切或留白。
+- **多播放器抽屉**：切换、加入分组、拖动排序，抽屉状态只存在浏览器本地，不会改写你所在的仪表盘。
+- **本机播放**：在抽屉的「此设备」一行点 **连接** 后，浏览器通过 Sendspin 播放，Music Assistant 会自动生成对应 `media_player`；打开仪表盘不会自动注册播放器。
+
+Cards talk only to this integration's WebSocket API, so the card is useless without it — that is why it ships here instead of as a separate HACS plugin.
 
 ## What it does
 
-- Connects to the local Music Assistant MilkDrop visualizer relay.
-- Opens its own Music Assistant connection (using `music-assistant-client`) with the server URL and a long-lived token you create in Music Assistant; both are stored in your Home Assistant config entry, never in this repository. Nothing is read from the Music Assistant integration's config entry.
-- Collapses the 200–300 fps PCM feed into **30 fps, 48 log-spaced bands**.
-- Pushes the bands over a Home Assistant WebSocket command: `ha_music_studio/subscribe`.
-- Fetches the current track's lyrics through Music Assistant's native `metadata/get_track_lyrics`, parses LRC, and pushes synchronized lines plus the active line index over `ha_music_studio/subscribe_lyrics`.
-- Exposes a same-origin Sendspin WebSocket relay for the card's **This device** browser player, with one-time tickets; the browser then plays audio locally through Music Assistant.
-- Owns the Music Assistant queue: bounded queue windows over `ha_music_studio/subscribe_queue`, and queue control (play item, move, remove, clear, shuffle, repeat, transport, seek) over `ha_music_studio/queue_command`. Cards no longer need Supervisor ingress, `mass_queue`, or a local MA websocket.
+- Connects to the local Music Assistant MilkDrop visualizer relay and collapses its 200–300 fps PCM feed into **30 fps, 48 log-spaced bands**.
+- Opens its **own** Music Assistant connection (`music-assistant-client`) with a server URL and long-lived token that you create in Music Assistant. Both live in your config entry and are never read from the Music Assistant integration's entry.
+- Pushes spectrum over `ha_music_studio/subscribe`, and fetches lyrics through Music Assistant's native `metadata/get_track_lyrics`, parsing LRC and sending lines plus the active index over `ha_music_studio/subscribe_lyrics`.
+- Exposes a same-origin Sendspin WebSocket relay with one-time tickets for the card's **This device** browser player.
+- Owns the Music Assistant queue: bounded windows over `ha_music_studio/subscribe_queue`, and play / move / remove / clear / shuffle / repeat / transport / seek over `ha_music_studio/queue_command`. No Supervisor ingress, no `mass_queue`, no local MA websocket needed on the card side.
 
 ## Compatibility
 
-| HA Music Studio | ha-music card | Protocol |
+| HA Music Studio | `ha-music` card | Protocol |
 |---|---|---|
 | `v0.7.0` and newer | `v2.17.0` and newer | `1` |
 
@@ -22,28 +52,33 @@ Upgrade the integration first, then the card. Every WebSocket event carries a `p
 
 ## Requirements
 
-- Music Assistant 2.10+ with the MilkDrop visualizer provider available (the Music Assistant *integration* in Home Assistant is optional — this integration talks to Music Assistant directly).
-- A Music Assistant long-lived token: Music Assistant → Settings → Security → create a token.
-- A player that is actually playing; when no player is active the stream stays idle.
+- **Music Assistant 2.10+** with the MilkDrop visualizer provider available. The Music Assistant *integration* in Home Assistant is optional — this integration talks to Music Assistant directly.
+- A **Music Assistant long-lived token**: Music Assistant → Settings → Security → create a token.
+- A player that is actually playing — when nothing plays, the stream stays idle.
 
 ## Install
 
-Install through Marketplace as an `integration`, restart Home Assistant, then add **HA Music Studio** in Settings → Devices & Services and enter the Music Assistant webserver URL (for example `http://192.168.1.21:8095`) plus the token you created. The entry validates the connection before it is saved; if Music Assistant is down at startup the setup retries automatically.
+1. Add this repository to HACS as an **Integration** (or use the button above) and install it.
+2. Restart Home Assistant.
+3. Go to **Settings → Devices & Services → Add Integration → HA Music Studio**.
+4. Enter your Music Assistant webserver URL (for example `http://music-assistant.local:8095`) and the token you created. The entry validates the connection before saving; if Music Assistant is unreachable at startup, setup retries automatically.
 
-The `ha-music` card is bundled with this integration (`custom_components/ha_music_studio/www/ha-music.js`) and is registered as a frontend module on startup, so installing the integration is all you need — there is no separate card install step.
+The `ha-music` card ships inside the integration (`custom_components/ha_music_studio/www/ha-music.js`) and is registered as a frontend module on startup — installing the integration is the whole install, there is no separate card step. The bundle is served from `/ha_music_studio_files/ha-music.js` with the integration version as cache buster.
 
-### The card is part of this integration
+### If you installed the card separately before
 
-The card talks only to this integration's WebSocket API (queue, progress, palette, spectrum) and is useless without it, so it ships here instead of as a separate HACS plugin. The bundle is served from `/ha_music_studio_files/ha-music.js` with the integration version as cache buster.
+The card talks only to this integration's WebSocket API, so it now lives here instead of being a standalone HACS plugin. Remove the old dashboard resource if you added one by hand or through HACS — two copies would define the same custom elements twice. The integration detects the old resource, logs a warning, and keeps the bundled copy off until it is gone.
 
-If you previously installed the card as a HACS plugin or dropped it into `www/`, remove that dashboard resource: two copies would define the same custom elements twice. The integration detects the old resource, logs a warning, and keeps the bundled copy off until it is gone.
+If an older release left `custom_components/ha_music_analysis` behind, delete that folder yourself (or through HACS); this integration only talks to Music Assistant and never removes other integrations' folders.
 
-If an older release left `custom_components/ha_music_analysis` behind, delete that folder yourself (or through Marketplace); this integration only talks to Music Assistant and never removes other integrations' folders.
-
-Upgrade the integration first, then hard-refresh the dashboard once so the browser picks up the new bundle.
+After upgrading, hard-refresh the dashboard once so the browser picks up the new bundle.
 
 ## Card source and browser state
 
 The bundled card is built from [RockJesus/ha-music](https://github.com/RockJesus/ha-music/tree/v2.60.0/card-src) (`card-src/` at tag `v2.60.0`): run `npm --prefix card-src run build`, which writes `ha-music.js`, then copy it to `custom_components/ha_music_studio/www/ha-music.js`.
 
-The card keeps what you change in the players drawer (which players are shown, their order, and which floating player was removed) in browser storage only — it never rewrites the dashboard configuration it is placed on. The browser player likewise registers with Music Assistant only after you press **Connect** on the *This device* row, so opening a dashboard no longer creates a player per browser.
+What you change in the card's players drawer (which players are shown, their order, and which floating player was removed) stays in browser storage — the card never rewrites the dashboard it is placed on. The browser player likewise registers with Music Assistant only after you press **Connect** on the *This device* row, so opening a dashboard no longer creates a player per browser. Settings are therefore per browser and per device.
+
+## License
+
+See [LICENSE](LICENSE).
