@@ -1,23 +1,24 @@
-<div align="center">
+<h1 align="center">HA Music Studio</h1>
 
-# HA Music Studio
+<p align="center"><b>Real-time spectrum, synced lyrics and full queue control for Music Assistant — with the <code>ha-music</code> Lovelace card bundled in.</b></p>
 
-**Real-time spectrum, synced lyrics and full queue control for Music Assistant — with the `ha-music` Lovelace card bundled in.**
+<p align="center">把 Music Assistant 的实时频谱、歌词和播放队列搬进 Home Assistant，并附带一张开箱即用的 <code>ha-music</code> 卡片。</p>
 
-把 Music Assistant 的实时频谱、歌词和播放队列搬进 Home Assistant，并附带一张开箱即用的 `ha-music` 卡片。
+<p align="center">
+  <a href="https://github.com/RockJesus/ha-music-studio/releases"><img src="https://img.shields.io/github/v/release/RockJesus/ha-music-studio?style=flat-square&color=41BDF5" alt="Release"></a>
+  <a href="https://github.com/hacs/integration"><img src="https://img.shields.io/badge/HACS-Integration-41BDF5.svg?style=flat-square" alt="HACS Integration"></a>
+  <a href="https://github.com/RockJesus/ha-music-studio/actions/workflows/validate.yaml"><img src="https://img.shields.io/github/actions/workflow/status/RockJesus/ha-music-studio/validate.yaml?branch=master&label=HACS%20%2B%20Hassfest&style=flat-square" alt="Validate"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/RockJesus/ha-music-studio?style=flat-square" alt="License"></a>
+</p>
 
-[![Release](https://img.shields.io/github/v/release/RockJesus/ha-music-studio?style=flat-square&color=41BDF5)](https://github.com/RockJesus/ha-music-studio/releases)
-[![HACS Integration](https://img.shields.io/badge/HACS-Integration-41BDF5.svg?style=flat-square)](https://github.com/hacs/integration)
-[![Validate](https://img.shields.io/github/actions/workflow/status/RockJesus/ha-music-studio/validate.yaml?branch=master&label=HACS%20%2B%20Hassfest&style=flat-square)](https://github.com/RockJesus/ha-music-studio/actions/workflows/validate.yaml)
-[![License](https://img.shields.io/github/license/RockJesus/ha-music-studio?style=flat-square)](LICENSE)
+<p align="center">
+  <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=RockJesus&amp;repository=ha-music-studio&amp;category=integration"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open in HACS"></a>
+</p>
 
-[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=RockJesus&repository=ha-music-studio&category=integration)
-
-<img src="https://raw.githubusercontent.com/RockJesus/ha-music/v2.60.0/docs/preview-cyber.webp" alt="ha-music card, cyberpunk theme" width="720">
-
-</div>
+<p align="center"><img src="https://raw.githubusercontent.com/RockJesus/ha-music/v2.60.0/docs/preview-cyber.webp" alt="ha-music card, cyberpunk theme" width="720"></p>
 
 ---
+
 
 ## 中文概览
 
