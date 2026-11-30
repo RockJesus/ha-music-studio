@@ -14,7 +14,7 @@ from .const import DOMAIN
 from .effects import async_register_effects_api
 from .frontend import async_register_card
 from .lyrics import async_register_lyrics_api
-from .mass_client import DATA_CLIENT, async_open_client
+from .mass_client import DATA_CLIENT, DATA_TASK, async_open_client
 from .progress import async_register_progress_api
 from .queue import async_register_queue_api
 from .spectrum import async_register_websocket_api
@@ -58,7 +58,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         try:
             data[DATA_CLIENT] = await async_open_client(hass, url, token)
         except Exception as err:
-            raise ConfigEntryNotReady(f"Music Assistant at {url} is not reachable") from err
+            raise ConfigEntryNotReady(
+                f"Music Assistant at {url} is not reachable"
+            ) from err
     data[CONF_URL] = url
     data[CONF_TOKEN] = token
 
@@ -80,6 +82,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload the entry, close the connection and forget its credentials."""
     data = hass.data.get(DOMAIN, {})
+    supervisor = data.pop(DATA_TASK, None)
+    if supervisor is not None:
+        supervisor.cancel()
     client = data.pop(DATA_CLIENT, None)
     data.pop(CONF_URL, None)
     data.pop(CONF_TOKEN, None)
