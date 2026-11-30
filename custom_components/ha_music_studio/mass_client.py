@@ -46,7 +46,7 @@ async def async_open_client(
     )
     try:
         await asyncio.wait_for(ready.wait(), timeout=STATE_READY_TIMEOUT)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         _LOGGER.warning(
             "Music Assistant state not ready after %ss; continuing",
             int(STATE_READY_TIMEOUT),
