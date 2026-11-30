@@ -74,6 +74,10 @@ If an older release left `custom_components/ha_music_analysis` behind, delete th
 
 After upgrading, hard-refresh the dashboard once so the browser picks up the new bundle.
 
+## Services
+
+- `ha_music_studio.refresh` — re-read the player and queue list from Music Assistant without restarting Home Assistant. Handy right after Music Assistant restarts or a new player comes online.
+
 ## Card source and browser state
 
 The bundled card is built from [RockJesus/ha-music](https://github.com/RockJesus/ha-music/tree/v2.60.0/card-src) (`card-src/` at tag `v2.60.0`): run `npm --prefix card-src run build`, which writes `ha-music.js`, then copy it to `custom_components/ha_music_studio/www/ha-music.js`.

@@ -20,5 +20,11 @@
     "abort": {
       "single_instance_allowed": "HA Music Studio is already set up."
     }
+  },
+  "services": {
+    "refresh": {
+      "name": "Refresh players and queues",
+      "description": "Re-read the player and queue state from Music Assistant without restarting Home Assistant."
+    }
   }
 }

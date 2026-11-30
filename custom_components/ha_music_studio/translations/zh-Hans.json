@@ -20,5 +20,11 @@
     "abort": {
       "single_instance_allowed": "HA Music Studio 已经添加过了。"
     }
+  },
+  "services": {
+    "refresh": {
+      "name": "刷新播放器与队列",
+      "description": "从 Music Assistant 重新读取播放器与队列状态，无需重启 Home Assistant。"
+    }
   }
 }

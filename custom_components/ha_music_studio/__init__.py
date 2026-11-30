@@ -6,8 +6,8 @@ import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_TOKEN, CONF_URL
-from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 
 from .browse import async_register_browse_api
 from .const import DOMAIN
@@ -23,6 +23,27 @@ from .webplayer import async_register_web_player_api
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[str] = []
+
+
+async def _async_refresh_state(hass: HomeAssistant) -> None:
+    """Re-read players and queues from Music Assistant."""
+    client = hass.data.get(DOMAIN, {}).get(DATA_CLIENT)
+    if client is None:
+        raise HomeAssistantError("HA Music Studio is not connected")
+    await client.players.fetch_state()
+    await client.player_queues.fetch_state()
+
+
+async def _handle_refresh(call: ServiceCall) -> None:
+    """Refresh players and queues from Music Assistant."""
+    await _async_refresh_state(call.hass)
+
+
+def _async_register_services(hass: HomeAssistant) -> None:
+    """Register services so the card can confirm the backend is live."""
+    if hass.services.has_service(DOMAIN, "refresh"):
+        return
+    hass.services.async_register(DOMAIN, "refresh", _handle_refresh)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -50,6 +71,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await async_register_effects_api(hass)
         await async_register_web_player_api(hass)
         await async_register_browse_api(hass)
+        _async_register_services(hass)
         data["ws_registered"] = True
     _LOGGER.info("HA Music Studio started")
     return True
