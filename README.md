@@ -22,7 +22,7 @@
 
 ## 中文概览
 
-**集成部分**：连接 Music Assistant，把它的实时 PCM 波形压成 30fps、48 段对数频谱，连同歌词、播放队列一起通过 Home Assistant WebSocket 推给前端；同时为卡片提供一个同源的 Sendspin 中继，让浏览器可以直接在本机出声。
+**集成部分**：连接 Music Assistant，把它的实时 PCM 波形压成 30fps、96 段对数频谱，连同歌词、播放队列一起通过 Home Assistant WebSocket 推给前端；同时为卡片提供一个同源的 Sendspin 中继，让浏览器可以直接在本机出声。
 
 **`ha-music` 卡片**（随集成分发，无需单独安装）：
 
@@ -37,7 +37,7 @@ Cards talk only to this integration's WebSocket API, so the card is useless with
 
 ## What it does
 
-- Connects to the local Music Assistant MilkDrop visualizer relay and collapses its 200–300 fps PCM feed into **30 fps, 48 log-spaced bands**.
+- Connects to the local Music Assistant MilkDrop visualizer relay and collapses its 200–300 fps PCM feed into **30 fps, 96 log-spaced bands**.
 - Opens its **own** Music Assistant connection (`music-assistant-client`) with a server URL and long-lived token that you create in Music Assistant. Both live in your config entry and are never read from the Music Assistant integration's entry.
 - Pushes spectrum over `ha_music_studio/subscribe`, and fetches lyrics through Music Assistant's native `metadata/get_track_lyrics`, parsing LRC and sending lines plus the active index over `ha_music_studio/subscribe_lyrics`.
 - Exposes a same-origin Sendspin WebSocket relay with one-time tickets for the card's **This device** browser player.
