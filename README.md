@@ -15,7 +15,7 @@
   <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=RockJesus&amp;repository=ha-music-studio&amp;category=integration"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open in HACS"></a>
 </p>
 
-<p align="center"><img src="https://raw.githubusercontent.com/RockJesus/ha-music/v2.60.9/docs/preview-cyber.webp" alt="ha-music card, cyberpunk theme" width="720"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/RockJesus/ha-music/v2.61.0/docs/preview-cyber.webp" alt="ha-music card, cyberpunk theme" width="720"></p>
 
 ---
 
@@ -27,7 +27,7 @@
 **`ha-music` 卡片**（随集成分发，无需单独安装）：
 
 - **七套主题**：极光、赛博朋克、液态玻璃、天鹅绒、黑白、日落、海洋，顶部 / 侧边栏 / 右下角三个迷你播放器可各自配色；封面取色驱动氛围光。
-- **真实频谱**：频谱由集成从 Music Assistant 的 PCM 波形算出，低频 / 中频 / 高频各自跟随本段能量与瞬态起伏，中/高段按各自近期峰值做半自适应抬升，强高频自动回收，高频噪底铺满时减少抬升，静音段不放大底噪，卡片只负责渲染，不做 FFT、不读音频分析服务；柱状、环形进度、频谱进度条三种形态；封面外圈也按角度映射整条频谱。
+- **真实频谱**：频谱由集成从 Music Assistant 的 PCM 波形算出，低频 / 中频 / 高频各自跟随本段能量与瞬态起伏，中/高段按各自近期峰值做半自适应抬升，强高频自动回收，高频噪底铺满时减少抬升，逐柱瞬态突出镲片/齿音，静音段不放大底噪，卡片只负责渲染，不做 FFT、不读音频分析服务；柱状、环形进度、频谱进度条三种形态；封面外圈也按角度映射整条频谱。
 - **歌词**：由集成调用 Music Assistant 原生歌词接口并解析 LRC，带当前行高亮、逐行填充、±0.5 秒偏移与跨页面悬浮窗。
 - **自适应布局**：`full` / `compact` / `mini` 三档，按卡片宽高自动切换，sections 视图里随格子填满，不出现裁切或留白。
 - **多播放器抽屉**：切换、加入分组、拖动排序，抽屉状态只存在浏览器本地，不会改写你所在的仪表盘。
@@ -80,7 +80,7 @@ After upgrading, hard-refresh the dashboard once so the browser picks up the new
 
 ## Card source and browser state
 
-The bundled card is built from [RockJesus/ha-music](https://github.com/RockJesus/ha-music/tree/v2.60.9/card-src) (`card-src/` at tag `v2.60.9`): run `npm --prefix card-src run build`, which writes `ha-music.js`, then copy it to `custom_components/ha_music_studio/www/ha-music.js`.
+The bundled card is built from [RockJesus/ha-music](https://github.com/RockJesus/ha-music/tree/v2.61.0/card-src) (`card-src/` at tag `v2.61.0`): run `npm --prefix card-src run build`, which writes `ha-music.js`, then copy it to `custom_components/ha_music_studio/www/ha-music.js`.
 
 What you change in the card's players drawer (which players are shown, their order, and which floating player was removed) stays in browser storage — the card never rewrites the dashboard it is placed on. The browser player likewise registers with Music Assistant only after you press **Connect** on the *This device* row, so opening a dashboard no longer creates a player per browser. Settings are therefore per browser and per device.
 
