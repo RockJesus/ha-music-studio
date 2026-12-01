@@ -17,6 +17,7 @@ from .const import (
     BAND_COUNT,
     DOMAIN,
     FFT_SIZE,
+    FFT_SIZE_LOW,
     FRAME_INTERVAL,
     MAX_FREQ,
     MIN_FREQ,
@@ -64,10 +65,11 @@ def _player_for_entity(hass: HomeAssistant, entity_id: str | None) -> str | None
 
 
 class BandAnalyzer:
-    """Turn 1024-sample PCM tails into 96 smoothed log bands."""
+    """Turn PCM tails into 96 log bands with a long low-frequency window."""
 
     def __init__(self) -> None:
         self._buf: Any = None
+        self._buf_low: Any = None
         self._levels = [0.0] * BAND_COUNT
         self._edges = None
         self._window = None
@@ -81,6 +83,13 @@ class BandAnalyzer:
             self._window = np.hanning(FFT_SIZE)
             freqs = np.fft.rfftfreq(FFT_SIZE, 1 / SAMPLE_RATE)
             self._freqs = freqs
+            # 低频用更长的窗提高频率分辨率：2048 点只有约 21.5Hz/bin，
+            # 60–250Hz 里几十根柱子其实共用几个 bin，插值后必然出现平台。
+            # 8192 点约 5.4Hz/bin，低频柱的高度差异真正来自不同频点。
+            self._window_low = np.hanning(FFT_SIZE_LOW)
+            self._norm = float(self._window.sum())
+            self._norm_low = float(self._window_low.sum())
+            self._freqs_low = np.fft.rfftfreq(FFT_SIZE_LOW, 1 / SAMPLE_RATE)
             self._edges = np.geomspace(MIN_FREQ, MAX_FREQ, BAND_COUNT + 1)
             self._band_centers = np.sqrt(self._edges[:-1] * self._edges[1:])
             # 录音/流行乐的频谱能量天然随频率下降约 6dB/oct。不做倾斜补偿时，
@@ -88,6 +97,9 @@ class BandAnalyzer:
             # 让同一首曲子里低/中/高三段都能看到各自的起伏（上限 +12dB）。
             self._bin_tilt = np.clip(
                 4.0 * np.log2(np.maximum(freqs, 250.0) / 250.0), 0.0, 12.0
+            )
+            self._bin_tilt_low = np.clip(
+                4.0 * np.log2(np.maximum(self._freqs_low, 250.0) / 250.0), 0.0, 12.0
             )
             low_end = int(np.searchsorted(self._edges, 250.0))
             mid_end = int(np.searchsorted(self._edges, 2000.0))
@@ -112,8 +124,10 @@ class BandAnalyzer:
         chunk /= 128.0
         if self._buf is None:
             self._buf = chunk
+            self._buf_low = chunk
         else:
             self._buf = self._np.concatenate((self._buf, chunk))[-FFT_SIZE:]
+            self._buf_low = self._np.concatenate((self._buf_low, chunk))[-FFT_SIZE_LOW:]
 
     def compute(self) -> dict[str, Any] | None:
         if self._np is None:
@@ -121,34 +135,49 @@ class BandAnalyzer:
         if self._buf is None or self._buf.size < 256:
             return None
         np = self._np
-        x = self._buf
-        if x.size < FFT_SIZE:
-            x = np.concatenate((np.zeros(FFT_SIZE - x.size, dtype=np.float32), x))
-        spectrum = np.abs(np.fft.rfft(x * self._window))
-        db = 20.0 * np.log10(spectrum + 1e-9) + self._bin_tilt
-        ref = max(float(db.max()), -50.0)
+        x_high = self._buf
+        if x_high.size < FFT_SIZE:
+            x_high = np.concatenate(
+                (np.zeros(FFT_SIZE - x_high.size, dtype=np.float32), x_high)
+            )
+        x_low = self._buf_low
+        if x_low is None or x_low.size < FFT_SIZE_LOW:
+            if x_low is None:
+                x_low = np.zeros(FFT_SIZE_LOW, dtype=np.float32)
+            else:
+                x_low = np.concatenate(
+                    (np.zeros(FFT_SIZE_LOW - x_low.size, dtype=np.float32), x_low)
+                )
+        # 两套窗长度不同，rfft 的原始幅值会差 4 倍；按窗和归一化后再比，
+        # 否则长窗会把低频整体抬高 12dB，参考峰值也跟着偏。
+        db_high = 20.0 * np.log10(
+            np.abs(np.fft.rfft(x_high * self._window)) / self._norm + 1e-9
+        ) + self._bin_tilt
+        db_low = 20.0 * np.log10(
+            np.abs(np.fft.rfft(x_low * self._window_low)) / self._norm_low + 1e-9
+        ) + self._bin_tilt_low
+        # 两套窗共用一个参考峰值，低频不会因为换窗而整体抬高或压低。
+        ref = max(float(db_high.max()), float(db_low.max()), -50.0)
         values: list[float] = []
         for index, (low, high) in enumerate(
             zip(self._edges[:-1], self._edges[1:])
         ):
-            mask = (self._freqs >= low) & (self._freqs < high)
+            center = float(self._band_centers[index])
+            if center < 250.0:
+                freqs, db = self._freqs_low, db_low
+            else:
+                freqs, db = self._freqs, db_high
+            mask = (freqs >= low) & (freqs < high)
             if np.any(mask):
                 level = float(db[mask].max())
             else:
-                # 60Hz 起步的对数频段在 2048 点 FFT 下，低频段比一个 bin
-                # （约 21.5Hz）还窄，直接用空值会让前几根柱子恒为 0。
-                # 用相邻 bin 的线性插值补出连续值，避免柱状图出现断档。
-                level = float(
-                    np.interp(
-                        float(self._band_centers[index]), self._freqs, db
-                    )
-                )
+                level = float(np.interp(center, freqs, db))
             v = (level - (ref - 52.0)) / 52.0
             values.append(min(1.0, max(0.0, v)) ** 1.25)
         for i, v in enumerate(values):
             prior = self._levels[i]
             self._levels[i] = v if v >= prior else prior * 0.88 + v * 0.12
-        rms = float(np.sqrt(np.mean(x * x)))
+        rms = float(np.sqrt(np.mean(x_high * x_high)))
         return {
             "bands": [round(v, 4) for v in self._levels],
             "zones": self._zone_levels(self._levels),
