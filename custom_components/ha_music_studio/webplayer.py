@@ -21,6 +21,7 @@ from .const import (
     DOMAIN,
     WS_WEB_PLAYER_EXPOSE,
     WS_WEB_PLAYER_PAIR,
+    WS_WEB_PLAYER_PRUNE,
     WS_WEB_PLAYER_REGISTER,
     WS_WEB_PLAYER_TICKET,
 )
@@ -488,5 +489,49 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
 
     # 命令必须先定义再注册：register 在一次里完成 pair → expose → 找实体
     websocket_api.async_register_command(hass, websocket_web_player_register)
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): WS_WEB_PLAYER_PRUNE,
+            vol.Optional("keep"): str,
+            vol.Optional("min_age"): vol.Coerce(float),
+        }
+    )
+    @websocket_api.async_response
+    async def websocket_web_player_prune(hass: HomeAssistant, connection, msg) -> None:
+        """Remove stale browser-player entities left by old browser identities.
+
+        每次换浏览器/清缓存都会换一个 Sendspin client id，旧的 Web 播放器实体
+        会以 unavailable 状态一直挂在实体表里（web_linux、web_linux_2 …）。
+        这里只清理 Music Assistant 平台、名字属于 Web 播放器、且已经长时间
+        unavailable 的条目；当前在用的实体通过 keep 明确排除。
+        """
+        from homeassistant.helpers import entity_registry as er
+
+        keep = str(msg.get("keep") or "").strip()
+        min_age = min(30 * 24, max(1.0, float(msg.get("min_age") or 24.0))) * 3600
+        registry = er.async_get(hass)
+        now = time.time()
+        removed: list[str] = []
+        for entry in list(registry.entities.values()):
+            if entry.domain != "media_player":
+                continue
+            if str(getattr(entry, "platform", "") or "") != "music_assistant":
+                continue
+            if not entry.entity_id.startswith("media_player.web_"):
+                continue
+            if keep and entry.entity_id == keep:
+                continue
+            state = hass.states.get(entry.entity_id)
+            if state is None or state.state not in ("unavailable", "unknown"):
+                continue
+            if now - state.last_changed.timestamp() < min_age:
+                continue
+            registry.async_remove_entity(entry.entity_id)
+            removed.append(entry.entity_id)
+        if removed:
+            _LOGGER.info("Pruned %d stale web players: %s", len(removed), removed)
+        connection.send_result(msg["id"], {"removed": removed})
+
 
     hass.http.register_view(SendspinProxyView(hass))
