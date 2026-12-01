@@ -117,7 +117,9 @@ async def async_open_client(
     client, listener = await _connect_once(hass, url, token)
     data = hass.data.setdefault(DOMAIN, {})
     data[DATA_CLIENT] = client
-    data[DATA_TASK] = hass.async_create_task(
+    # A background task, not async_create_task: the supervisor runs for the
+    # lifetime of the entry and would otherwise make bootstrap wait for it.
+    data[DATA_TASK] = hass.async_create_background_task(
         _async_supervise(hass, url, token, client, listener),
         "ha_music_studio supervisor",
     )
