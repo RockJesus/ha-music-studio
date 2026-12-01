@@ -533,5 +533,6 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
             _LOGGER.info("Pruned %d stale web players: %s", len(removed), removed)
         connection.send_result(msg["id"], {"removed": removed})
 
+    websocket_api.async_register_command(hass, websocket_web_player_prune)
 
     hass.http.register_view(SendspinProxyView(hass))
