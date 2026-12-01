@@ -82,6 +82,13 @@ class BandAnalyzer:
             freqs = np.fft.rfftfreq(FFT_SIZE, 1 / SAMPLE_RATE)
             self._freqs = freqs
             self._edges = np.geomspace(MIN_FREQ, MAX_FREQ, BAND_COUNT + 1)
+            self._band_centers = np.sqrt(self._edges[:-1] * self._edges[1:])
+            # 录音/流行乐的频谱能量天然随频率下降约 6dB/oct。不做倾斜补偿时，
+            # 低音柱几乎顶满、中高音柱贴在底部；这里按中心频率做温和的高频补偿，
+            # 让同一首曲子里低/中/高三段都能看到各自的起伏（上限 +12dB）。
+            self._bin_tilt = np.clip(
+                4.0 * np.log2(np.maximum(freqs, 250.0) / 250.0), 0.0, 12.0
+            )
             low_end = int(np.searchsorted(self._edges, 250.0))
             mid_end = int(np.searchsorted(self._edges, 2000.0))
             low_end = min(max(1, low_end), BAND_COUNT - 2)
@@ -118,15 +125,24 @@ class BandAnalyzer:
         if x.size < FFT_SIZE:
             x = np.concatenate((np.zeros(FFT_SIZE - x.size, dtype=np.float32), x))
         spectrum = np.abs(np.fft.rfft(x * self._window))
-        db = 20.0 * np.log10(spectrum + 1e-9)
+        db = 20.0 * np.log10(spectrum + 1e-9) + self._bin_tilt
         ref = max(float(db.max()), -50.0)
         values: list[float] = []
-        for low, high in zip(self._edges[:-1], self._edges[1:]):
+        for index, (low, high) in enumerate(
+            zip(self._edges[:-1], self._edges[1:])
+        ):
             mask = (self._freqs >= low) & (self._freqs < high)
-            if not np.any(mask):
-                values.append(0.0)
-                continue
-            level = float(db[mask].max())
+            if np.any(mask):
+                level = float(db[mask].max())
+            else:
+                # 60Hz 起步的对数频段在 2048 点 FFT 下，低频段比一个 bin
+                # （约 21.5Hz）还窄，直接用空值会让前几根柱子恒为 0。
+                # 用相邻 bin 的线性插值补出连续值，避免柱状图出现断档。
+                level = float(
+                    np.interp(
+                        float(self._band_centers[index]), self._freqs, db
+                    )
+                )
             v = (level - (ref - 52.0)) / 52.0
             values.append(min(1.0, max(0.0, v)) ** 1.25)
         for i, v in enumerate(values):
