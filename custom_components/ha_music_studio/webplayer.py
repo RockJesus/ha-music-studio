@@ -529,7 +529,15 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
             if now - state.last_changed.timestamp() < min_age:
                 continue
             try:
-                result = registry.async_remove_entity(entry.entity_id)
+                remover = getattr(registry, "async_remove_entity", None) or getattr(
+                    registry, "async_remove", None
+                )
+                if remover is None:
+                    raise AttributeError(
+                        "EntityRegistry has no remove API: "
+                        + ", ".join(sorted(a for a in dir(registry) if "remov" in a))
+                    )
+                result = remover(entry.entity_id)
                 if asyncio.iscoroutine(result):
                     await result
             except Exception as err:  # noqa: BLE001 - report per-entity failures
