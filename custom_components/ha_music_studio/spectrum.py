@@ -73,6 +73,10 @@ class BandAnalyzer:
         self._levels = [0.0] * BAND_COUNT
         # 每根柱子一条很慢的噪声地板，用来压掉安静段的底噪，不作为音乐本体。
         self._floor = [0.0] * BAND_COUNT
+        # 频谱通量节拍：后端统一算一次，卡片不用再自己估。
+        self._prev_raw = [0.0] * BAND_COUNT
+        self._flux_mean = 0.0
+        self._beat_env = 0.0
         self._edges = None
         self._window = None
         # 三频段分界：低 <250Hz，中 250-2000Hz，高 >2000Hz；按实际 log 频段
@@ -188,6 +192,18 @@ class BandAnalyzer:
             cut = prev * 0.7
             if cut > 0.01:
                 values[i] = max(0.0, (v - cut) / max(0.03, 1.0 - cut))
+        flux = 0.0
+        for i, v in enumerate(values):
+            delta = v - self._prev_raw[i]
+            if delta > 0.0:
+                flux += delta
+            self._prev_raw[i] = v
+        flux /= BAND_COUNT
+        self._flux_mean = self._flux_mean * 0.96 + flux * 0.04
+        threshold = max(0.0025, self._flux_mean * 1.6)
+        beat_now = (flux - threshold) / (threshold * 1.5 + 1e-6)
+        beat_now = min(1.0, max(0.0, beat_now))
+        self._beat_env = max(beat_now, self._beat_env * 0.86)
         for i, v in enumerate(values):
             prior = self._levels[i]
             self._levels[i] = v if v >= prior else prior * 0.88 + v * 0.12
@@ -198,6 +214,7 @@ class BandAnalyzer:
             "zone_split": list(self._zone_split),
             "peak": round(max(self._levels), 3),
             "rms": round(min(1.0, rms * 2.2), 3),
+            "beat": round(self._beat_env, 3),
         }
 
     def _zone_levels(self, levels: list[float]) -> dict[str, float]:
