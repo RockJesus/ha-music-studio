@@ -513,6 +513,7 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
         registry = er.async_get(hass)
         now = time.time()
         removed: list[str] = []
+        errors: list[str] = []
         for entry in list(registry.entities.values()):
             if entry.domain != "media_player":
                 continue
@@ -527,11 +528,17 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
                 continue
             if now - state.last_changed.timestamp() < min_age:
                 continue
-            registry.async_remove_entity(entry.entity_id)
+            try:
+                result = registry.async_remove_entity(entry.entity_id)
+                if asyncio.iscoroutine(result):
+                    await result
+            except Exception as err:  # noqa: BLE001 - report per-entity failures
+                errors.append(f"{entry.entity_id}: {type(err).__name__}: {err}")
+                continue
             removed.append(entry.entity_id)
         if removed:
             _LOGGER.info("Pruned %d stale web players: %s", len(removed), removed)
-        connection.send_result(msg["id"], {"removed": removed})
+        connection.send_result(msg["id"], {"removed": removed, "errors": errors[:5]})
 
     websocket_api.async_register_command(hass, websocket_web_player_prune)
 
