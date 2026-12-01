@@ -49,9 +49,7 @@ def _frame(mass: Any, queue_id: str) -> dict[str, Any] | None:
         "duration": round(duration, 2),
         "speed": float(getattr(queue, "playback_speed", 1) or 1),
         "title": str(
-            _as_dict(item.get("media_item")).get("name")
-            or item.get("name")
-            or ""
+            _as_dict(item.get("media_item")).get("name") or item.get("name") or ""
         ),
         "art": _image_url(item),
         "ts": round(time.time(), 3),
@@ -68,6 +66,7 @@ class ProgressSession:
         self._task: asyncio.Task | None = None
         self._art: str | None = None
         self._palette: dict[str, Any] | None = None
+        self._palette_task: asyncio.Task | None = None
 
     async def start(self) -> None:
         await self._push()
@@ -94,7 +93,14 @@ class ProgressSession:
         art = frame.get("art") or ""
         if art and art != self._art:
             self._art = art
-            self._palette = await async_palette(self.hass, art)
+            self._palette = None
+            # Never await the artwork fetch inside the 1 Hz loop: a slow cover
+            # host would stall every progress frame for the seek bar.
+            if self._palette_task is not None:
+                self._palette_task.cancel()
+            self._palette_task = self.hass.async_create_background_task(
+                self._refresh_palette(art), "ha_music_studio palette"
+            )
         elif not art:
             self._art = ""
             self._palette = None
@@ -102,7 +108,28 @@ class ProgressSession:
             frame["palette"] = self._palette
         self.send(envelope(frame))
 
+    async def _refresh_palette(self, art: str) -> None:
+        palette = await async_palette(self.hass, art)
+        if not palette or art != self._art:
+            return
+        self._palette = palette
+        if self._task is None:
+            return
+        entry_mass = get_mass(self.hass)
+        if entry_mass is None:
+            return
+        try:
+            frame = _frame(entry_mass, self.queue_id)
+        except Exception:  # noqa: BLE001
+            return
+        if frame is not None:
+            frame["palette"] = palette
+            self.send(envelope(frame))
+
     async def stop(self) -> None:
+        if self._palette_task is not None:
+            self._palette_task.cancel()
+            self._palette_task = None
         if self._task is not None:
             self._task.cancel()
             self._task = None
@@ -121,7 +148,9 @@ async def async_register_progress_api(hass: HomeAssistant) -> None:
         }
     )
     @websocket_api.async_response
-    async def websocket_subscribe_progress(hass: HomeAssistant, connection, msg) -> None:
+    async def websocket_subscribe_progress(
+        hass: HomeAssistant, connection, msg
+    ) -> None:
         queue_id = _resolve_queue_id(hass, msg.get("entity_id"), msg.get("queue_id"))
         if not queue_id:
             connection.send_error(

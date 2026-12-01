@@ -21,6 +21,7 @@ from .const import DOMAIN, WS_LYRICS_SUBSCRIBE
 from .lyrics_fallback import fetch_lyrics_multi
 from .mass_client import get_mass
 from .protocol import envelope
+from .queue import _enum_value
 from .spectrum import _player_for_entity
 from .token import async_get_viewer_token, entry_url
 
@@ -83,13 +84,19 @@ def parse_lrc(text: str) -> list[dict[str, Any]]:
             seconds = int(stamp.group(2))
             fraction = stamp.group(3) or ""
             millis = int(fraction.ljust(3, "0")[:3]) if fraction else 0
-            rows.append((max(0.0, minutes * 60 + seconds + millis / 1000.0 + offset), line))
+            rows.append(
+                (max(0.0, minutes * 60 + seconds + millis / 1000.0 + offset), line)
+            )
     if not rows:
         return []
     rows.sort(key=lambda item: item[0])
     merged: list[dict[str, Any]] = []
     for stamp, line in rows:
-        if merged and abs(float(merged[-1]["time"]) - stamp) < 0.02 and merged[-1]["text"] == line:
+        if (
+            merged
+            and abs(float(merged[-1]["time"]) - stamp) < 0.02
+            and merged[-1]["text"] == line
+        ):
             continue
         merged.append({"time": round(stamp, 2), "text": line})
     return merged
@@ -104,11 +111,29 @@ def _build_entry(
 ) -> dict[str, Any]:
     timed = parse_lrc(lrc_lyrics or "") or parse_lrc(lyrics or "")
     if timed:
-        return {"status": "ready", "lines": timed, "plain": [], "synced": True, "source": source}
+        return {
+            "status": "ready",
+            "lines": timed,
+            "plain": [],
+            "synced": True,
+            "source": source,
+        }
     plain = _plain_lines(lyrics or lrc_lyrics or "")
     if plain:
-        return {"status": "ready", "lines": [], "plain": plain, "synced": False, "source": source}
-    return {"status": "none", "lines": [], "plain": [], "synced": False, "source": source}
+        return {
+            "status": "ready",
+            "lines": [],
+            "plain": plain,
+            "synced": False,
+            "source": source,
+        }
+    return {
+        "status": "none",
+        "lines": [],
+        "plain": [],
+        "synced": False,
+        "source": source,
+    }
 
 
 def _album_text(track: Any) -> str:
@@ -138,7 +163,9 @@ def _float_attr(value: Any) -> float:
         return 0.0
 
 
-def _entity_now_playing(hass: HomeAssistant, entity_id: str | None) -> dict[str, Any] | None:
+def _entity_now_playing(
+    hass: HomeAssistant, entity_id: str | None
+) -> dict[str, Any] | None:
     """Build a play context from a plain HA media_player entity.
 
     Used for players that are not Music Assistant queue players (for example
@@ -198,7 +225,9 @@ def _ma_ws_url(url: str) -> str:
     return base + "/ws"
 
 
-async def _fetch_lyrics_ws(hass: HomeAssistant, entry: Any, track: Any) -> tuple[str | None, str | None]:
+async def _fetch_lyrics_ws(
+    hass: HomeAssistant, entry: Any, track: Any
+) -> tuple[str | None, str | None]:
     """Call Music Assistant's metadata command directly over its WebSocket API."""
     token = await async_get_viewer_token(hass)
     base = entry_url(hass)
@@ -211,13 +240,19 @@ async def _fetch_lyrics_ws(hass: HomeAssistant, entry: Any, track: Any) -> tuple
     else:
         raise TypeError(f"Unsupported track payload: {type(track).__name__}")
     session = async_get_clientsession(hass, verify_ssl=False)
-    async with session.ws_connect(_ma_ws_url(base), heartbeat=25, ssl=False, timeout=20) as ws:
+    async with session.ws_connect(
+        _ma_ws_url(base), heartbeat=25, ssl=False, timeout=20
+    ) as ws:
         await ws.receive_json(timeout=10)  # server info
         auth_id = uuid4().hex
-        await ws.send_json({"message_id": auth_id, "command": "auth", "args": {"token": token}})
+        await ws.send_json(
+            {"message_id": auth_id, "command": "auth", "args": {"token": token}}
+        )
         auth = await ws.receive_json(timeout=15)
         if not auth.get("success"):
-            raise RuntimeError(str(auth.get("error") or "Music Assistant auth failed")[:160])
+            raise RuntimeError(
+                str(auth.get("error") or "Music Assistant auth failed")[:160]
+            )
         command_id = uuid4().hex
         await ws.send_json(
             {
@@ -228,7 +263,9 @@ async def _fetch_lyrics_ws(hass: HomeAssistant, entry: Any, track: Any) -> tuple
         )
         reply = await ws.receive_json(timeout=30)
         if not reply.get("success"):
-            raise RuntimeError(str(reply.get("error") or "Music Assistant lyrics lookup failed")[:160])
+            raise RuntimeError(
+                str(reply.get("error") or "Music Assistant lyrics lookup failed")[:160]
+            )
         result = reply.get("result")
         if isinstance(result, (list, tuple)):
             lyrics = result[0] if len(result) > 0 else None
@@ -332,7 +369,12 @@ class LyricsSession:
                 raise
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("Lyrics tick failed: %s", err.__class__.__name__)
-                self.send({"type": "lyrics_error", "message": f"{err.__class__.__name__}: {err}"[:160]})
+                self.send(
+                    {
+                        "type": "lyrics_error",
+                        "message": f"{err.__class__.__name__}: {err}"[:160],
+                    }
+                )
             await asyncio.sleep(1.0)
 
     def _reset_track(self) -> None:
@@ -342,7 +384,15 @@ class LyricsSession:
             self._meta = {}
             if self._fetch_task is not None:
                 self._fetch_task.cancel()
-        self.send({"type": "lyrics", "status": "idle", "lines": [], "plain": [], "synced": False})
+        self.send(
+            {
+                "type": "lyrics",
+                "status": "idle",
+                "lines": [],
+                "plain": [],
+                "synced": False,
+            }
+        )
 
     async def _publish(
         self,
@@ -432,10 +482,18 @@ class LyricsSession:
             except Exception as err:  # noqa: BLE001
                 _LOGGER.debug("get_active_queue failed: %s", err)
             item = getattr(queue, "current_item", None) if queue else None
+            # An idle queue keeps pointing at the item that finished last, so
+            # trusting current_item alone keeps the previous song's lyrics on
+            # screen after playback stopped.
+            state = str(_enum_value(getattr(queue, "state", None), "")).lower()
+            if state in ("idle", "off", "standby", "unavailable"):
+                item = None
         if item is not None:
             track = await _resolve_full_track(mass, item)
             key = _track_key(track)
-            title = str(getattr(track, "name", None) or getattr(item, "name", None) or "")
+            title = str(
+                getattr(track, "name", None) or getattr(item, "name", None) or ""
+            )
             artist = _artist_text(track)
             duration = float(
                 getattr(item, "duration", None) or getattr(track, "duration", None) or 0
@@ -451,7 +509,9 @@ class LyricsSession:
                 artist,
                 duration,
                 position,
-                lambda: self._load(track, key, title, artist, _album_text(track), duration),
+                lambda: self._load(
+                    track, key, title, artist, _album_text(track), duration
+                ),
             )
             return
         info = _entity_now_playing(self.hass, self.entity_id)
@@ -509,7 +569,11 @@ class LyricsSession:
                 # 多歌手写法（A/B）或单曲专辑名常导致明明有歌词却匹配失败。
                 # 这里再用多源（LRCLIB / 网易云 / QQ / 酷狗）并发补一次。
                 try:
-                    fallback_plain, fallback_lrc, fallback_source = await fetch_lyrics_multi(
+                    (
+                        fallback_plain,
+                        fallback_lrc,
+                        fallback_source,
+                    ) = await fetch_lyrics_multi(
                         async_get_clientsession(self.hass),
                         title,
                         artist,
@@ -517,7 +581,9 @@ class LyricsSession:
                         duration,
                     )
                     if fallback_plain or fallback_lrc:
-                        parsed = _build_entry(fallback_plain, fallback_lrc, fallback_source)
+                        parsed = _build_entry(
+                            fallback_plain, fallback_lrc, fallback_source
+                        )
                 except Exception as err:  # noqa: BLE001
                     _LOGGER.debug("Multi-source lyrics fallback failed: %s", err)
             parsed["title"] = title
@@ -628,7 +694,9 @@ async def websocket_subscribe_lyrics(hass: HomeAssistant, connection, msg) -> No
 
     @callback
     def send(payload: dict) -> None:
-        connection.send_message(websocket_api.event_message(msg["id"], envelope(payload)))
+        connection.send_message(
+            websocket_api.event_message(msg["id"], envelope(payload))
+        )
 
     try:
         unsubscribe = await _async_subscribe(

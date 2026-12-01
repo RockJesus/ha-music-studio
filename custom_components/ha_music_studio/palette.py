@@ -12,6 +12,7 @@ from __future__ import annotations
 import colorsys
 import io
 import logging
+import time
 from collections import OrderedDict
 from typing import Any
 
@@ -22,7 +23,9 @@ _LOGGER = logging.getLogger(__name__)
 
 _MAX_ENTRIES = 40
 _SAMPLE = 36
-_CACHE: OrderedDict[str, dict[str, Any] | None] = OrderedDict()
+_CACHE: OrderedDict[str, dict[str, Any]] = OrderedDict()
+_FAILED: dict[str, float] = {}
+FAILED_TTL = 300.0
 
 
 def _clamp(value: float, low: float, high: float) -> float:
@@ -82,7 +85,10 @@ def _analyze(image: Any) -> dict[str, Any] | None:
         (
             item
             for item in scored
-            if min(abs(item["hue"] - primary["hue"]), 360 - abs(item["hue"] - primary["hue"]))
+            if min(
+                abs(item["hue"] - primary["hue"]),
+                360 - abs(item["hue"] - primary["hue"]),
+            )
             > 28
         ),
         {
@@ -125,10 +131,6 @@ def _decode_and_analyze(data: bytes) -> dict[str, Any] | None:
 
 
 async def _async_compute(hass: HomeAssistant, url: str) -> dict[str, Any] | None:
-    try:
-        pass  # 可选依赖，缺失就交给卡片本地兜底
-    except Exception:  # noqa: BLE001
-        return None
     session = async_get_clientsession(hass, verify_ssl=False)
     try:
         async with session.get(url, timeout=10) as resp:
@@ -154,7 +156,17 @@ async def async_palette(hass: HomeAssistant, url: str | None) -> dict[str, Any] 
     if url in _CACHE:
         _CACHE.move_to_end(url)
         return _CACHE[url]
+    if _FAILED.get(url, 0) > time.monotonic():
+        return None
     result = await _async_compute(hass, url)
+    if result is None:
+        # A missing palette is usually a transient fetch failure. Keep it out
+        # of the positive cache so the cover can recover without a restart.
+        _FAILED[url] = time.monotonic() + FAILED_TTL
+        while len(_FAILED) > _MAX_ENTRIES:
+            _FAILED.pop(next(iter(_FAILED)))
+        return None
+    _FAILED.pop(url, None)
     _CACHE[url] = result
     while len(_CACHE) > _MAX_ENTRIES:
         _CACHE.popitem(last=False)
