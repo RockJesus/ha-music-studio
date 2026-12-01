@@ -71,6 +71,8 @@ class BandAnalyzer:
         self._buf: Any = None
         self._buf_low: Any = None
         self._levels = [0.0] * BAND_COUNT
+        # 每根柱子一条很慢的噪声地板，用来压掉安静段的底噪，不作为音乐本体。
+        self._floor = [0.0] * BAND_COUNT
         self._edges = None
         self._window = None
         # 三频段分界：低 <250Hz，中 250-2000Hz，高 >2000Hz；按实际 log 频段
@@ -174,6 +176,18 @@ class BandAnalyzer:
                 level = float(np.interp(center, freqs, db))
             v = (level - (ref - 52.0)) / 52.0
             values.append(min(1.0, max(0.0, v)) ** 1.25)
+        # 自适应地板：只在弱信号时缓慢抬升（0.998/帧，约 16 秒收敛），
+        # 遇到强信号立即跟随回落；上限 0.18，避免把安静但真实的段落一起压掉。
+        floor = self._floor
+        for i, v in enumerate(values):
+            prev = floor[i]
+            if v < 0.45:
+                floor[i] = min(0.18, min(v, prev * 0.998 + v * 0.002))
+            else:
+                floor[i] = min(prev, v)
+            cut = prev * 0.7
+            if cut > 0.01:
+                values[i] = max(0.0, (v - cut) / max(0.03, 1.0 - cut))
         for i, v in enumerate(values):
             prior = self._levels[i]
             self._levels[i] = v if v >= prior else prior * 0.88 + v * 0.12
