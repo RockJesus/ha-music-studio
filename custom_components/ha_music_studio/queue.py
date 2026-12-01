@@ -474,7 +474,7 @@ async def async_register_queue_api(hass: HomeAssistant) -> None:
                         "music/favorites/add_item",
                         item=media_item or uri,
                     )
-                    _FAVORITE_CACHE.pop(uri, None)
+                    _FAVORITE_CACHE.clear()
                 else:
                     snapshot = await _snapshot(mass, queue_id)
                     active = next(
@@ -499,8 +499,7 @@ async def async_register_queue_api(hass: HomeAssistant) -> None:
                             media_type=media_type,
                             library_item_id=library_item.get("item_id"),
                         )
-                    if active:
-                        _FAVORITE_CACHE.pop(_favorite_key(active), None)
+                    _FAVORITE_CACHE.clear()
             elif action == "waveform":
                 snapshot = await _snapshot(mass, queue_id)
                 current = snapshot.get("items") or []
