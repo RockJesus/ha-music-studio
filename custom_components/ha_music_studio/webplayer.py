@@ -509,7 +509,7 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
         from homeassistant.helpers import entity_registry as er
 
         keep = str(msg.get("keep") or "").strip()
-        min_age = min(30 * 24, max(1.0, float(msg.get("min_age") or 24.0))) * 3600
+        min_age = min(30 * 24, max(0.01, float(msg.get("min_age") or 24.0))) * 3600
         registry = er.async_get(hass)
         now = time.time()
         removed: list[str] = []
