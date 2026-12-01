@@ -64,7 +64,7 @@ def _player_for_entity(hass: HomeAssistant, entity_id: str | None) -> str | None
 
 
 class BandAnalyzer:
-    """Turn 1024-sample PCM tails into 48 smoothed log bands."""
+    """Turn 1024-sample PCM tails into 96 smoothed log bands."""
 
     def __init__(self) -> None:
         self._buf: Any = None
@@ -150,7 +150,7 @@ class BandAnalyzer:
             self._levels[i] = v if v >= prior else prior * 0.88 + v * 0.12
         rms = float(np.sqrt(np.mean(x * x)))
         return {
-            "bands": [round(v, 3) for v in self._levels],
+            "bands": [round(v, 4) for v in self._levels],
             "zones": self._zone_levels(self._levels),
             "zone_split": list(self._zone_split),
             "peak": round(max(self._levels), 3),
@@ -172,7 +172,7 @@ class BandAnalyzer:
     def _fallback(self) -> dict[str, Any]:
         levels = self._levels
         return {
-            "bands": levels,
+            "bands": [round(v, 4) for v in levels],
             "zones": self._zone_levels(levels),
             "zone_split": list(self._zone_split),
             "peak": max(levels),

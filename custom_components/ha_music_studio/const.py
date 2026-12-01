@@ -18,7 +18,7 @@ WS_PLAYLISTS = "ha_music_studio/playlists"
 # Target output rate. The MA relay can emit 200-300 waveform frames per second;
 # we deliberately collapse them to a small, steady stream for the frontend.
 FRAME_INTERVAL = 1 / 30
-BAND_COUNT = 48
+BAND_COUNT = 96
 SAMPLE_RATE = 44100
 FFT_SIZE = 2048
 MIN_FREQ = 60.0
