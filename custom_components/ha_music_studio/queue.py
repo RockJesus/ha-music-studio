@@ -186,6 +186,42 @@ def _current_audio(item: Any) -> dict[str, Any] | None:
         "output": output_format,
     }
 
+_FAVORITE_TTL = 60.0
+_FAVORITE_CACHE: dict[str, tuple[float, bool]] = {}
+
+
+def _favorite_key(item: dict[str, Any]) -> str:
+    return str(item.get("contentId") or item.get("uri") or "")
+
+
+async def _active_favorite(mass: Any, item: dict[str, Any]) -> bool | None:
+    """Resolve the real favorite flag from the library item, cached for a minute."""
+    provider = str(item.get("provider") or "")
+    item_id = str(item.get("itemId") or "")
+    if not provider or not item_id:
+        return None
+    key = _favorite_key(item)
+    if not key:
+        return None
+    cached = _FAVORITE_CACHE.get(key)
+    if cached is not None and time.monotonic() - cached[0] < _FAVORITE_TTL:
+        return cached[1]
+    try:
+        library_item = await mass.send_command(
+            "music/get_library_item",
+            media_type=str(item.get("mediaType") or "track"),
+            item_id=item_id,
+            provider_instance_id_or_domain=provider,
+        )
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(library_item, dict):
+        return None
+    favorite = bool(library_item.get("favorite"))
+    _FAVORITE_CACHE[key] = (time.monotonic(), favorite)
+    return favorite
+
+
 async def _snapshot(mass: Any, queue_id: str) -> dict[str, Any]:
     # The client keeps queue state from subscriptions; no extra server round-trip is needed.
     queue = mass.player_queues.get(queue_id)
@@ -212,6 +248,11 @@ async def _snapshot(mass: Any, queue_id: str) -> dict[str, Any]:
     current_item_obj = getattr(queue, "current_item", None)
     current_item = _as_dict(current_item_obj)
     normalized = _item_list({"current_item": current_item}, items, start)
+    active = next((entry for entry in normalized if entry.get("active")), None)
+    if active is not None:
+        favorite = await _active_favorite(mass, active)
+        if favorite is not None:
+            active["favorite"] = favorite
     return {
         "queue_id": queue_id,
         "state": str(_enum_value(getattr(queue, "state", None), "unknown")),
@@ -433,6 +474,7 @@ async def async_register_queue_api(hass: HomeAssistant) -> None:
                         "music/favorites/add_item",
                         item=media_item or uri,
                     )
+                    _FAVORITE_CACHE.pop(uri, None)
                 else:
                     snapshot = await _snapshot(mass, queue_id)
                     active = next(
@@ -457,6 +499,8 @@ async def async_register_queue_api(hass: HomeAssistant) -> None:
                             media_type=media_type,
                             library_item_id=library_item.get("item_id"),
                         )
+                    if active:
+                        _FAVORITE_CACHE.pop(_favorite_key(active), None)
             elif action == "waveform":
                 snapshot = await _snapshot(mass, queue_id)
                 current = snapshot.get("items") or []
