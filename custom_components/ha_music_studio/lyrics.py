@@ -348,12 +348,15 @@ class LyricsSession:
         send: Callable,
         player: str | None = None,
         offset: float = 0.0,
+        force: bool = False,
     ) -> None:
         self.hass = hass
         self.entity_id = entity_id
         self.send = send
         self.requested_player = player
         self.offset = max(-5.0, min(5.0, float(offset or 0.0)))
+        # 手动刷词：跳过缓存读一次，强制重新查询。
+        self._force_pending = bool(force)
         self._task: asyncio.Task | None = None
         self._stopped = False
         self._track_key = ""
@@ -610,7 +613,12 @@ class LyricsSession:
     ) -> None:
         cache = self.hass.data.setdefault(DOMAIN, {}).setdefault("lyrics_cache", {})
         cached = cache.get(key)
-        if cached and cached.get("status") in ("ready", "none") and _cache_fresh(cached):
+        if (
+            not self._force_pending
+            and cached
+            and cached.get("status") in ("ready", "none")
+            and _cache_fresh(cached)
+        ):
             self._entry = cached
             return
         mass = get_mass(self.hass)
@@ -655,7 +663,7 @@ class LyricsSession:
             parsed["title"] = title
             parsed["artist"] = artist
             parsed["fetched_at"] = time.time()
-            parsed["origin"] = "ma"
+            parsed["origin"] = "multi" if parsed.get("source") and parsed.get("source") not in ("Music Assistant", "") else "ma"
             if not parsed["lines"] and not parsed["plain"]:
                 parsed["status"] = "none"
             cache[key] = parsed
@@ -679,6 +687,7 @@ class LyricsSession:
                 "fetched_at": time.time(),
             }
             cache[key] = parsed
+        self._force_pending = False
         if key == self._track_key:
             self._entry = parsed
 
@@ -693,11 +702,21 @@ class LyricsSession:
         """Look up lyrics for a plain HA entity without an MA queue item."""
         cache = self.hass.data.setdefault(DOMAIN, {}).setdefault("lyrics_cache", {})
         cached = cache.get(key)
-        if cached and cached.get("status") in ("ready", "none") and _cache_fresh(cached):
+        if (
+            not self._force_pending
+            and cached
+            and cached.get("status") in ("ready", "none")
+            and _cache_fresh(cached)
+        ):
             self._entry = cached
             return
         shared = cache.get(_title_cache_key(title, artist))
-        if shared and shared.get("status") == "ready" and _cache_fresh(shared):
+        if (
+            not self._force_pending
+            and shared
+            and shared.get("status") == "ready"
+            and _cache_fresh(shared)
+        ):
             cache[key] = shared
             self._entry = shared
             return
@@ -736,6 +755,7 @@ class LyricsSession:
         if len(cache) > 80:
             for old_key in list(cache)[: len(cache) - 80]:
                 cache.pop(old_key, None)
+        self._force_pending = False
         if key == self._track_key:
             self._entry = parsed
 
@@ -746,8 +766,9 @@ async def _async_subscribe(
     send: Callable,
     player: str | None = None,
     offset: float = 0.0,
+    force: bool = False,
 ) -> Callable:
-    session = LyricsSession(hass, entity_id, send, player, offset)
+    session = LyricsSession(hass, entity_id, send, player, offset, force)
     await session.start()
 
     @callback
@@ -763,6 +784,7 @@ async def _async_subscribe(
         vol.Optional("entity_id"): str,
         vol.Optional("player"): str,
         vol.Optional("offset"): vol.Coerce(float),
+        vol.Optional("force"): bool,
     }
 )
 @websocket_api.async_response
@@ -782,6 +804,7 @@ async def websocket_subscribe_lyrics(hass: HomeAssistant, connection, msg) -> No
             send,
             msg.get("player"),
             msg.get("offset", 0.0),
+            bool(msg.get("force")),
         )
     except Exception as err:  # noqa: BLE001
         connection.send_error(msg["id"], "subscribe_failed", str(err)[:160])
