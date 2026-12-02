@@ -51,6 +51,16 @@ def _artist_text(track: Any) -> str:
     return ""
 
 
+def _title_cache_key(title: str, artist: str) -> str:
+    """Cache key that ignores where the track came from (MA library vs HA entity).
+
+    播放时通过 MA 曲目元数据拿到的歌词，在暂停/掉队后改走实体路径时也要能复用，
+    否则同一个歌名会再去 LRCLIB 查一次，查不到就变成「未找到歌词」。
+    """
+    norm = lambda value: "".join(str(value or "").lower().split())
+    return f"t|{norm(title)}|{norm(artist)}"
+
+
 def _track_key(track: Any) -> str:
     return "|".join(
         str(getattr(track, attr, None) or "")
@@ -625,6 +635,8 @@ class LyricsSession:
             if not parsed["lines"] and not parsed["plain"]:
                 parsed["status"] = "none"
             cache[key] = parsed
+            if parsed.get("status") == "ready":
+                cache[_title_cache_key(title, artist)] = parsed
             if len(cache) > 80:
                 for old_key in list(cache)[: len(cache) - 80]:
                     cache.pop(old_key, None)
@@ -660,6 +672,11 @@ class LyricsSession:
         if cached and cached.get("status") in ("ready", "none"):
             self._entry = cached
             return
+        shared = cache.get(_title_cache_key(title, artist))
+        if shared and shared.get("status") == "ready":
+            cache[key] = shared
+            self._entry = shared
+            return
         try:
             plain, lrc, source = await fetch_lyrics_multi(
                 async_get_clientsession(self.hass),
@@ -689,6 +706,8 @@ class LyricsSession:
                 "fetched_at": time.time(),
             }
         cache[key] = parsed
+        if parsed.get("status") == "ready":
+            cache[_title_cache_key(title, artist)] = parsed
         if len(cache) > 80:
             for old_key in list(cache)[: len(cache) - 80]:
                 cache.pop(old_key, None)
