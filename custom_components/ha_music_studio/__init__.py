@@ -27,8 +27,52 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[str] = []
 
 PRUNE_INTERVAL = timedelta(minutes=20)
+
+MA_WATCH_INTERVAL = timedelta(seconds=60)
+MA_WATCH_WINDOW = timedelta(minutes=15)
+MA_WATCH_DEAD_TICKS = 3
+MA_WATCH_MAX_RELOADS = 2
 PRUNE_MIN_AGE_HOURS = 0.5
 PRUNE_SAME_NAME_HOURS = 0.01
+
+
+async def _async_ma_player_health(hass: HomeAssistant) -> tuple[int, int]:
+    """Count Music Assistant media_player entities that are currently unusable."""
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    entity_ids = [
+        item.entity_id
+        for item in registry.entities.values()
+        if item.platform == "music_assistant" and item.domain == "media_player"
+    ]
+    if not entity_ids:
+        return (0, 0)
+    dead = 0
+    for entity_id in entity_ids:
+        state = hass.states.get(entity_id)
+        if state is None or state.state in ("unavailable", "unknown"):
+            dead += 1
+    return (dead, len(entity_ids))
+
+
+async def _async_reload_music_assistant(hass: HomeAssistant) -> bool:
+    """Reload the Music Assistant config entry once, if it is still loaded."""
+    entries = hass.config_entries.async_entries("music_assistant")
+    for entry in entries:
+        if entry.state.name != "LOADED":
+            continue
+        _LOGGER.warning(
+            "Music Assistant players are all unavailable after start; reloading entry %s",
+            entry.entry_id,
+        )
+        try:
+            await hass.config_entries.async_reload(entry.entry_id)
+        except Exception as err:  # noqa: BLE001 - 守护任务不能把集成拖崩
+            _LOGGER.warning("Music Assistant reload failed: %s", err)
+            return False
+        return True
+    return False
 
 
 async def _async_prune_stale_web_players(hass: HomeAssistant) -> None:
@@ -107,6 +151,41 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await _async_prune_stale_web_players(hass)
 
         data["prune_stop"] = async_track_time_interval(hass, _prune_tick, PRUNE_INTERVAL)
+    if data.get("ma_watch_stop") is None:
+        import time
+
+        started = time.monotonic()
+        watch = {"dead": 0, "reloads": 0}
+
+        async def _ma_watch_tick(now) -> None:
+            if time.monotonic() - started > MA_WATCH_WINDOW.total_seconds():
+                stop = data.pop("ma_watch_stop", None)
+                if stop is not None:
+                    stop()
+                _LOGGER.info(
+                    "Music Assistant start guard finished: reloads=%s", watch["reloads"]
+                )
+                return
+            dead, total = await _async_ma_player_health(hass)
+            if not total or dead < total:
+                watch["dead"] = 0
+                return
+            watch["dead"] += 1
+            if watch["dead"] < MA_WATCH_DEAD_TICKS:
+                return
+            watch["dead"] = 0
+            if watch["reloads"] >= MA_WATCH_MAX_RELOADS:
+                _LOGGER.info(
+                    "Music Assistant start guard: %s player(s) still unavailable, giving up",
+                    total,
+                )
+                return
+            watch["reloads"] += 1
+            await _async_reload_music_assistant(hass)
+
+        data["ma_watch_stop"] = async_track_time_interval(
+            hass, _ma_watch_tick, MA_WATCH_INTERVAL
+        )
     _LOGGER.info("HA Music Studio started")
     return True
 
@@ -117,6 +196,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     prune_stop = data.pop("prune_stop", None)
     if prune_stop is not None:
         prune_stop()
+    ma_watch_stop = data.pop("ma_watch_stop", None)
+    if ma_watch_stop is not None:
+        ma_watch_stop()
     supervisor = data.pop(DATA_TASK, None)
     if supervisor is not None:
         supervisor.cancel()
