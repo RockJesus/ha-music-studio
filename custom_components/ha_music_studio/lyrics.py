@@ -27,6 +27,9 @@ from .token import async_get_viewer_token, entry_url
 
 _LOGGER = logging.getLogger(__name__)
 
+# 歌词缓存 7 天后作废：LRCLIB 会补录新词，MA 元数据也可能被重新刮削。
+LYRICS_CACHE_TTL = 7 * 24 * 3600
+
 _TIME_RE = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
 _OFFSET_RE = re.compile(r"\[offset:([+-]?\d+)\]", re.IGNORECASE)
 
@@ -49,6 +52,17 @@ def _artist_text(track: Any) -> str:
         if isinstance(value, str) and value:
             return value
     return ""
+
+
+def _cache_fresh(entry: Any) -> bool:
+    """A cached lyrics entry is still valid within LYRICS_CACHE_TTL."""
+    try:
+        fetched_at = float(entry.get("fetched_at") or 0)
+    except (TypeError, ValueError):
+        return False
+    if not fetched_at:
+        return True  # 老版本没写时间戳的条目先按有效处理
+    return time.time() - fetched_at <= LYRICS_CACHE_TTL
 
 
 def _title_cache_key(title: str, artist: str) -> str:
@@ -595,7 +609,7 @@ class LyricsSession:
     ) -> None:
         cache = self.hass.data.setdefault(DOMAIN, {}).setdefault("lyrics_cache", {})
         cached = cache.get(key)
-        if cached and cached.get("status") in ("ready", "none"):
+        if cached and cached.get("status") in ("ready", "none") and _cache_fresh(cached):
             self._entry = cached
             return
         mass = get_mass(self.hass)
@@ -640,6 +654,7 @@ class LyricsSession:
             parsed["title"] = title
             parsed["artist"] = artist
             parsed["fetched_at"] = time.time()
+            parsed["origin"] = "ma"
             if not parsed["lines"] and not parsed["plain"]:
                 parsed["status"] = "none"
             cache[key] = parsed
@@ -677,11 +692,11 @@ class LyricsSession:
         """Look up lyrics for a plain HA entity without an MA queue item."""
         cache = self.hass.data.setdefault(DOMAIN, {}).setdefault("lyrics_cache", {})
         cached = cache.get(key)
-        if cached and cached.get("status") in ("ready", "none"):
+        if cached and cached.get("status") in ("ready", "none") and _cache_fresh(cached):
             self._entry = cached
             return
         shared = cache.get(_title_cache_key(title, artist))
-        if shared and shared.get("status") == "ready":
+        if shared and shared.get("status") == "ready" and _cache_fresh(shared):
             cache[key] = shared
             self._entry = shared
             return
@@ -697,6 +712,7 @@ class LyricsSession:
             parsed["title"] = title
             parsed["artist"] = artist
             parsed["fetched_at"] = time.time()
+            parsed["origin"] = "multi"
             if not parsed["lines"] and not parsed["plain"]:
                 parsed["status"] = "none"
         except asyncio.CancelledError:
