@@ -514,7 +514,10 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
             min_age_hours=float(msg.get("min_age") or 24.0),
             same_name_age_hours=float(msg.get("same_name_age") or 0.033),
         )
-        connection.send_result(msg["id"], {"removed": removed, "errors": errors[:5]})
+        scheduled = bool(hass.data.get(DOMAIN, {}).get("prune_stop"))
+        connection.send_result(
+            msg["id"], {"removed": removed, "errors": errors[:5], "scheduled": scheduled}
+        )
 
     websocket_api.async_register_command(hass, websocket_web_player_prune)
 
