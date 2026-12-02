@@ -27,7 +27,7 @@ _LOGGER = logging.getLogger(__name__)
 PLATFORMS: list[str] = []
 
 PRUNE_INTERVAL = timedelta(minutes=20)
-PRUNE_MIN_AGE_HOURS = 2.0
+PRUNE_MIN_AGE_HOURS = 0.5
 PRUNE_SAME_NAME_HOURS = 0.01
 
 
