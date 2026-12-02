@@ -57,8 +57,16 @@ def _title_cache_key(title: str, artist: str) -> str:
     播放时通过 MA 曲目元数据拿到的歌词，在暂停/掉队后改走实体路径时也要能复用，
     否则同一个歌名会再去 LRCLIB 查一次，查不到就变成「未找到歌词」。
     """
-    norm = lambda value: "".join(str(value or "").lower().split())
-    return f"t|{norm(title)}|{norm(artist)}"
+    def norm_title(value: str) -> str:
+        return "".join(str(value or "").lower().split())
+
+    def norm_artist(value: str) -> str:
+        # 多歌手写法在各来源不一致（"A/B"、"A, B"、"A & B"），缓存键只取第一位主唱，
+        # 否则同一首歌在 MA 元数据路径和实体路径上算出来的键对不上。
+        first = re.split(r"[,/&;、|]", str(value or ""))[0]
+        return "".join(first.lower().split())
+
+    return f"t|{norm_title(title)}|{norm_artist(artist)}"
 
 
 def _track_key(track: Any) -> str:
