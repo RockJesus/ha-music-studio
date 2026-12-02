@@ -495,6 +495,7 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
             vol.Required("type"): WS_WEB_PLAYER_PRUNE,
             vol.Optional("keep"): str,
             vol.Optional("min_age"): vol.Coerce(float),
+            vol.Optional("same_name_age"): vol.Coerce(float),
         }
     )
     @websocket_api.async_response
@@ -510,6 +511,13 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
 
         keep = str(msg.get("keep") or "").strip()
         min_age = min(30 * 24, max(0.01, float(msg.get("min_age") or 24.0))) * 3600
+        # 同名的旧条目（同一台浏览器换过 client id、旧会话已经下线）不必等 min_age，
+        # 两分钟不可用就足够判定为残留；不同名的一律仍按 min_age 处理。
+        same_name_age = min(24, max(0.005, float(msg.get("same_name_age") or 0.033))) * 3600
+        keep_name = ""
+        if keep:
+            keep_state = hass.states.get(keep)
+            keep_name = str((keep_state.attributes.get("friendly_name") if keep_state else "") or "")
         registry = er.async_get(hass)
         now = time.time()
         removed: list[str] = []
@@ -526,8 +534,11 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
             state = hass.states.get(entry.entity_id)
             if state is None or state.state not in ("unavailable", "unknown"):
                 continue
-            if now - state.last_changed.timestamp() < min_age:
-                continue
+            age = now - state.last_changed.timestamp()
+            if age < min_age:
+                name = str(state.attributes.get("friendly_name") or "")
+                if not (keep_name and name and name == keep_name and age >= same_name_age):
+                    continue
             try:
                 remover = getattr(registry, "async_remove_entity", None) or getattr(
                     registry, "async_remove", None
