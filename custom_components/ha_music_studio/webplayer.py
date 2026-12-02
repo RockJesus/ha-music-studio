@@ -507,58 +507,94 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
         这里只清理 Music Assistant 平台、名字属于 Web 播放器、且已经长时间
         unavailable 的条目；当前在用的实体通过 keep 明确排除。
         """
-        from homeassistant.helpers import entity_registry as er
-
         keep = str(msg.get("keep") or "").strip()
-        min_age = min(30 * 24, max(0.01, float(msg.get("min_age") or 24.0))) * 3600
-        # 同名的旧条目（同一台浏览器换过 client id、旧会话已经下线）不必等 min_age，
-        # 两分钟不可用就足够判定为残留；不同名的一律仍按 min_age 处理。
-        same_name_age = min(24, max(0.005, float(msg.get("same_name_age") or 0.033))) * 3600
-        keep_name = ""
-        if keep:
-            keep_state = hass.states.get(keep)
-            keep_name = str((keep_state.attributes.get("friendly_name") if keep_state else "") or "")
-        registry = er.async_get(hass)
-        now = time.time()
-        removed: list[str] = []
-        errors: list[str] = []
-        for entry in list(registry.entities.values()):
-            if entry.domain != "media_player":
-                continue
-            if str(getattr(entry, "platform", "") or "") != "music_assistant":
-                continue
-            if not entry.entity_id.startswith("media_player.web_"):
-                continue
-            if keep and entry.entity_id == keep:
-                continue
-            state = hass.states.get(entry.entity_id)
-            if state is None or state.state not in ("unavailable", "unknown"):
-                continue
-            age = now - state.last_changed.timestamp()
-            if age < min_age:
-                name = str(state.attributes.get("friendly_name") or "")
-                if not (keep_name and name and name == keep_name and age >= same_name_age):
-                    continue
-            try:
-                remover = getattr(registry, "async_remove_entity", None) or getattr(
-                    registry, "async_remove", None
-                )
-                if remover is None:
-                    raise AttributeError(
-                        "EntityRegistry has no remove API: "
-                        + ", ".join(sorted(a for a in dir(registry) if "remov" in a))
-                    )
-                result = remover(entry.entity_id)
-                if asyncio.iscoroutine(result):
-                    await result
-            except Exception as err:  # noqa: BLE001 - report per-entity failures
-                errors.append(f"{entry.entity_id}: {type(err).__name__}: {err}")
-                continue
-            removed.append(entry.entity_id)
-        if removed:
-            _LOGGER.info("Pruned %d stale web players: %s", len(removed), removed)
+        removed, errors = await async_prune_web_players(
+            hass,
+            keep=keep,
+            min_age_hours=float(msg.get("min_age") or 24.0),
+            same_name_age_hours=float(msg.get("same_name_age") or 0.033),
+        )
         connection.send_result(msg["id"], {"removed": removed, "errors": errors[:5]})
 
     websocket_api.async_register_command(hass, websocket_web_player_prune)
 
     hass.http.register_view(SendspinProxyView(hass))
+
+
+async def async_prune_web_players(
+    hass: HomeAssistant,
+    keep: str = "",
+    min_age_hours: float = 24.0,
+    same_name_age_hours: float = 0.033,
+) -> tuple[list[str], list[str]]:
+    """Drop browser-player entities whose sessions are long gone.
+
+    只动 media_player.web_* / music_assistant，且必须处于 unavailable 或
+    unknown；同名旧条目按 same_name_age（默认 2 分钟）判定，其余按 min_age
+    （默认 24 小时）。实体仍可用时永远不删——那是在线会话。
+    """
+    from homeassistant.helpers import entity_registry as er
+
+    keep = str(keep or "").strip()
+    min_age = min(30 * 24, max(0.01, float(min_age_hours or 24.0))) * 3600
+    # 同名的旧条目（同一台浏览器换过 client id、旧会话已经下线）不必等 min_age，
+    # 两分钟不可用就足够判定为残留；不同名的一律仍按 min_age 处理。
+    same_name_age = min(24, max(0.005, float(same_name_age_hours or 0.033))) * 3600
+    keep_name = ""
+    if keep:
+        keep_state = hass.states.get(keep)
+        keep_name = str((keep_state.attributes.get("friendly_name") if keep_state else "") or "")
+    registry = er.async_get(hass)
+    now = time.time()
+    # 同名但仍在线的实体（同一台浏览器的新 client id）说明旧的那份是残留，
+    # 不必等 min_age，按 same_name_age 即可清掉。
+    live_names = set()
+    for entry in registry.entities.values():
+        if entry.domain != "media_player":
+            continue
+        if not entry.entity_id.startswith("media_player.web_"):
+            continue
+        st = hass.states.get(entry.entity_id)
+        if st is not None and st.state not in ("unavailable", "unknown"):
+            name = str(st.attributes.get("friendly_name") or "")
+            if name:
+                live_names.add(name)
+    removed: list[str] = []
+    errors: list[str] = []
+    for entry in list(registry.entities.values()):
+        if entry.domain != "media_player":
+            continue
+        if str(getattr(entry, "platform", "") or "") != "music_assistant":
+            continue
+        if not entry.entity_id.startswith("media_player.web_"):
+            continue
+        if keep and entry.entity_id == keep:
+            continue
+        state = hass.states.get(entry.entity_id)
+        if state is None or state.state not in ("unavailable", "unknown"):
+            continue
+        age = now - state.last_changed.timestamp()
+        if age < min_age:
+            name = str(state.attributes.get("friendly_name") or "")
+            same_name = bool(name) and (name == keep_name or name in live_names)
+            if not (same_name and age >= same_name_age):
+                continue
+        try:
+            remover = getattr(registry, "async_remove_entity", None) or getattr(
+                registry, "async_remove", None
+            )
+            if remover is None:
+                raise AttributeError(
+                    "EntityRegistry has no remove API: "
+                    + ", ".join(sorted(a for a in dir(registry) if "remov" in a))
+                )
+            result = remover(entry.entity_id)
+            if asyncio.iscoroutine(result):
+                await result
+        except Exception as err:  # noqa: BLE001 - report per-entity failures
+            errors.append(f"{entry.entity_id}: {type(err).__name__}: {err}")
+            continue
+        removed.append(entry.entity_id)
+    if removed:
+        _LOGGER.info("Pruned %d stale web players: %s", len(removed), removed)
+    return removed, errors
