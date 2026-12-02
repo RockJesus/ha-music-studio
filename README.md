@@ -15,7 +15,7 @@
   <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=RockJesus&amp;repository=ha-music-studio&amp;category=integration"><img src="https://my.home-assistant.io/badges/hacs_repository.svg" alt="Open in HACS"></a>
 </p>
 
-<p align="center"><img src="https://raw.githubusercontent.com/RockJesus/ha-music/v2.65.9/docs/preview-cyber.webp" alt="ha-music card, cyberpunk theme" width="720"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/RockJesus/ha-music/v2.66.0/docs/preview-cyber.webp" alt="ha-music card, cyberpunk theme" width="720"></p>
 
 ---
 
@@ -80,7 +80,7 @@ After upgrading, hard-refresh the dashboard once so the browser picks up the new
 
 ## Card source and browser state
 
-The bundled card is built from [RockJesus/ha-music](https://github.com/RockJesus/ha-music/tree/v2.65.9/card-src) (`card-src/` at tag `v2.65.9`): run `npm --prefix card-src run build`, which writes `ha-music.js`, then copy it to `custom_components/ha_music_studio/www/ha-music.js`.
+The bundled card is built from [RockJesus/ha-music](https://github.com/RockJesus/ha-music/tree/v2.66.0/card-src) (`card-src/` at tag `v2.66.0`): run `npm --prefix card-src run build`, which writes `ha-music.js`, then copy it to `custom_components/ha_music_studio/www/ha-music.js`.
 
 What you change in the card's players drawer (which players are shown, their order, and which floating player was removed) stays in browser storage — the card never rewrites the dashboard it is placed on. The browser player likewise registers with Music Assistant only after you press **Connect** on the *This device* row, so opening a dashboard no longer creates a player per browser. Settings are therefore per browser and per device.
 
