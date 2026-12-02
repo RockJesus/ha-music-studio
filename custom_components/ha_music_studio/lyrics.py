@@ -177,8 +177,17 @@ def _entity_now_playing(
     state = hass.states.get(entity_id)
     if state is None:
         return None
-    if str(state.state).lower() in ("unavailable", "unknown", "off", "idle", "standby"):
+    raw_state = str(state.state).lower()
+    if raw_state in ("unavailable", "unknown"):
         return None
+    if raw_state in ("off", "idle", "standby"):
+        # 暂停在 HA 里常表现为 idle/standby：只有位置还在歌中间（0 < pos < duration）
+        # 才算“暂停”，否则是真的停了，按空处理。
+        title_probe = str(state.attributes.get("media_title") or "").strip()
+        position_probe = _float_attr(state.attributes.get("media_position"))
+        duration_probe = _float_attr(state.attributes.get("media_duration"))
+        if not title_probe or position_probe <= 0 or duration_probe <= 0:
+            return None
     attrs = state.attributes
     title = str(attrs.get("media_title") or "").strip()
     if not title:
@@ -406,7 +415,12 @@ class LyricsSession:
         if key != self._track_key:
             self._track_key = key
             self._entry = None
-            self._meta = {"track_id": key, "title": title, "artist": artist}
+            self._meta = {
+                "track_id": key,
+                "title": title,
+                "artist": artist,
+                "duration": float(duration or 0),
+            }
             self.send(
                 {
                     "type": "lyrics",
@@ -514,6 +528,25 @@ class LyricsSession:
                 ),
             )
             return
+        # 暂停时 MA 队列会暂时丢掉 current_item（或 active_queue 取不到当前项），
+        # 但播放器实体上还挂着同一首歌的标题。此时不能清空歌词，否则暂停一下
+        # 侧栏就从歌词变成「未找到歌词」。只要标题没变，就沿用上一份解析结果。
+        if self._entry is not None and self._track_key:
+            state = self.hass.states.get(self.entity_id) if self.entity_id else None
+            attrs = getattr(state, "attributes", {}) if state else {}
+            now_title = str(attrs.get("media_title") or "").strip()
+            kept_title = str((self._meta or {}).get("title") or "").strip()
+            if now_title and kept_title and now_title == kept_title:
+                await self._publish(
+                    self._track_key,
+                    kept_title,
+                    str((self._meta or {}).get("artist") or ""),
+                    _float_attr(attrs.get("media_duration"))
+                    or float((self._meta or {}).get("duration") or 0),
+                    _float_attr(attrs.get("media_position")),
+                    lambda: None,
+                )
+                return
         info = _entity_now_playing(self.hass, self.entity_id)
         if info is None:
             self._reset_track()
