@@ -513,6 +513,7 @@ class LyricsSession:
                 "window": window,
                 "offset": self.offset,
                 "source": self._entry.get("source") or "Music Assistant",
+                "origin": self._entry.get("origin") or "",
                 "errmsg": str(self._entry.get("error") or ""),
             }
         )
