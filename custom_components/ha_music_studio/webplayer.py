@@ -294,18 +294,30 @@ def _find_ma_player(
         players = list(mass.players.players)
     except Exception:  # noqa: BLE001
         return None
-    for player in players:
-        if str(getattr(player, "player_id", "")) == client_id:
-            return {"player_id": client_id, "name": str(getattr(player, "name", "") or "")}
+
+    def entry(player: Any) -> dict[str, Any]:
+        return {
+            "player_id": str(getattr(player, "player_id", "") or ""),
+            "name": str(getattr(player, "name", "") or ""),
+            "available": bool(getattr(player, "available", True)),
+        }
+
+    # 同一台设备每次改名/重建会话都会换一个 client id，MA 里于是留下一串
+    # 同名但 already unavailable 的播放器。先按 client id 精确命中，只有它
+    # 还活着才直接用；一旦已离线就退到同名候选里挑还活着的那个，避免卡片
+    # 抱着僵尸会话一直「等待 Home Assistant 实体」。
+    exact = [p for p in players if str(getattr(p, "player_id", "")) == client_id]
+    if exact:
+        exact.sort(key=lambda p: not bool(getattr(p, "available", True)))
+        if getattr(exact[0], "available", True):
+            return entry(exact[0])
     if not target_name:
-        return None
-    for player in players:
-        if _normalize(getattr(player, "name", "")) == target_name:
-            return {
-                "player_id": str(getattr(player, "player_id", "") or ""),
-                "name": str(getattr(player, "name", "") or ""),
-            }
-    return None
+        return entry(exact[0]) if exact else None
+    named = [p for p in players if _normalize(getattr(p, "name", "")) == target_name]
+    if named:
+        named.sort(key=lambda p: not bool(getattr(p, "available", True)))
+        return entry(named[0])
+    return entry(exact[0]) if exact else None
 
 
 def _find_entity(hass: HomeAssistant, player_id: str, name: str) -> str | None:
@@ -464,6 +476,11 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
             found = _find_ma_player(hass, client_id, name)
         player_id = (found or {}).get("player_id") or client_id
         player_name = (found or {}).get("name") or name
+        # MA 认为这条会话已离线时，曝光再多次也换不来 HA 实体：卡片必须
+        # 重建 Sendspin 会话，而不是继续等。把真实状态回给前端。
+        available = bool((found or {}).get("available", False))
+        if found is not None and not available:
+            errors.append("player_offline")
 
         try:
             await _expose_web_player_to_ha(hass, player_id)
@@ -483,6 +500,7 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
                 "name": player_name,
                 "entity_id": entity_id,
                 "registered": found is not None,
+                "available": available,
                 "errors": errors,
             },
         )
