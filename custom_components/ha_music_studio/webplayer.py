@@ -169,6 +169,7 @@ class SendspinProxyView(HomeAssistantView):
         if record is None or now - record[0] > TICKET_TTL:
             return web.Response(status=403, text="invalid or expired ticket")
         client_id = record[1]
+        opened_at = time.monotonic()
 
         target, token = _music_assistant_connection(self.hass)
         if not target or not token:
@@ -268,6 +269,18 @@ class SendspinProxyView(HomeAssistantView):
             for stream in (client, upstream):
                 if not stream.closed:
                     await stream.close()
+            # 手机（尤其 iOS 的 App WebView）连上又立刻掉时，症状只是 MA 里
+            # 多出一条 available: false 的同名播放器，前端完全看不到原因。
+            # 短命会话按 warning 记录，才会进 system_log 供事后定位。
+            lived = time.monotonic() - opened_at
+            if lived < 5:
+                _LOGGER.warning(
+                    "Sendspin session ended early: client=%s lived=%.1fs upstream_code=%s client_code=%s",
+                    client_id,
+                    lived,
+                    upstream.close_code,
+                    client.close_code,
+                )
         return client
 
 
