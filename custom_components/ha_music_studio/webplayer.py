@@ -11,7 +11,16 @@ from typing import Any
 from urllib.parse import urlparse
 
 import voluptuous as vol
-from aiohttp import WSMsgType, web
+from aiohttp import ClientConnectionError, WSMsgType, web
+
+try:  # aiohttp < 3.9 没有 ClientConnectionResetError
+    from aiohttp import ClientConnectionResetError
+except ImportError:  # pragma: no cover - 只在老版本 aiohttp 上走到
+    ClientConnectionResetError = ConnectionError  # type: ignore[assignment,misc]
+
+# 浏览器那头断开时，向它写帧会抛这两类异常：都属于「对端没了」，
+# 不是逻辑错误，直接结束转发即可。
+_PEER_GONE = (ClientConnectionResetError, ClientConnectionError, ConnectionResetError)
 from homeassistant.components import websocket_api
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.core import HomeAssistant, callback
@@ -223,36 +232,51 @@ class SendspinProxyView(HomeAssistantView):
                 return client
 
         async def client_to_upstream() -> None:
-            async for message in client:
-                if message.type == WSMsgType.TEXT:
-                    _LOGGER.debug("sendspin c->u text: %s", str(message.data)[:160])
-                    await upstream.send_str(message.data)
-                elif message.type == WSMsgType.BINARY:
-                    await upstream.send_bytes(message.data)
-                elif message.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
-                    break
-            if not upstream.closed:
-                await upstream.close()
+            try:
+                async for message in client:
+                    if message.type == WSMsgType.TEXT:
+                        _LOGGER.debug(
+                            "sendspin c->u text: %s", str(message.data)[:160]
+                        )
+                        await upstream.send_str(message.data)
+                    elif message.type == WSMsgType.BINARY:
+                        await upstream.send_bytes(message.data)
+                    elif message.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+                        break
+            except _PEER_GONE as err:
+                # 浏览器一断（尤其 iOS 的 WKWebView 被挂起）这里就会抛
+                # ClientConnectionResetError；不接住的话任务以未取回的异常
+                # 收场，日志里刷「Task exception was never retrieved」。
+                _LOGGER.debug("sendspin c->u closed by peer: %r", err)
+            finally:
+                if not upstream.closed:
+                    await upstream.close()
 
         async def upstream_to_client() -> None:
             frames = 0
-            async for message in upstream:
-                if message.type == WSMsgType.TEXT:
-                    if frames < 5:
-                        frames += 1
-                        _LOGGER.debug("sendspin u->c text: %s", str(message.data)[:160])
-                    await client.send_str(message.data)
-                elif message.type == WSMsgType.BINARY:
-                    await client.send_bytes(message.data)
-                elif message.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
-                    break
-            _LOGGER.debug(
-                "sendspin upstream closed code=%s msg=%s",
-                upstream.close_code,
-                str(upstream.exception() or "")[:120],
-            )
-            if not client.closed:
-                await client.close()
+            try:
+                async for message in upstream:
+                    if message.type == WSMsgType.TEXT:
+                        if frames < 5:
+                            frames += 1
+                            _LOGGER.debug(
+                                "sendspin u->c text: %s", str(message.data)[:160]
+                            )
+                        await client.send_str(message.data)
+                    elif message.type == WSMsgType.BINARY:
+                        await client.send_bytes(message.data)
+                    elif message.type in (WSMsgType.CLOSE, WSMsgType.ERROR):
+                        break
+            except _PEER_GONE as err:
+                _LOGGER.debug("sendspin u->c closed by peer: %r", err)
+            finally:
+                _LOGGER.debug(
+                    "sendspin upstream closed code=%s msg=%s",
+                    upstream.close_code,
+                    str(upstream.exception() or "")[:120],
+                )
+                if not client.closed:
+                    await client.close()
 
         tasks = [
             asyncio.create_task(client_to_upstream()),
@@ -272,15 +296,15 @@ class SendspinProxyView(HomeAssistantView):
             # 手机（尤其 iOS 的 App WebView）连上又立刻掉时，症状只是 MA 里
             # 多出一条 available: false 的同名播放器，前端完全看不到原因。
             # 短命会话按 warning 记录，才会进 system_log 供事后定位。
-            lived = time.monotonic() - opened_at
-            if lived < 5:
-                _LOGGER.warning(
-                    "Sendspin session ended early: client=%s lived=%.1fs upstream_code=%s client_code=%s",
-                    client_id,
-                    lived,
-                    upstream.close_code,
-                    client.close_code,
-                )
+            # 挂起／切后台都会让会话在几秒内正常结束，按 debug 记录，
+            # 免得一次会话刷新就刷出几十条 warning。
+            _LOGGER.debug(
+                "Sendspin session closed: client=%s lived=%.1fs upstream_code=%s client_code=%s",
+                client_id,
+                time.monotonic() - opened_at,
+                upstream.close_code,
+                client.close_code,
+            )
         return client
 
 
