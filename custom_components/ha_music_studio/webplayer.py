@@ -93,13 +93,40 @@ async def _pair_web_player(hass: HomeAssistant, pairing_token: str) -> None:
     )
 
 
-async def _expose_web_player_to_ha(hass: HomeAssistant, client_id: str) -> None:
+async def _expose_web_player_to_ha(
+    hass: HomeAssistant, client_id: str, force: bool = False
+) -> None:
     """Make the browser player visible to Home Assistant.
 
     Music Assistant hides its built-in web players by default, but this card
     plays through the Home Assistant media_player entity, so the player must be
     exposed there.  This also keeps it visible in Music Assistant's own list.
+
+    ``force`` handles the dead corner where Music Assistant already stores
+    ``expose_player_to_ha = True`` but Home Assistant has no entity for it (the
+    entity was pruned, or the registry lost it across a restart).  Saving the
+    same value again reports "no changes", never fires PLAYER_CONFIG_UPDATED,
+    and the entity is never rebuilt — the card then waits forever.  Toggling the
+    flag off first guarantees a real transition.
     """
+    if force:
+        stored = await _music_assistant_api_command(
+            hass,
+            "config/players/get",
+            {"player_id": client_id},
+            "ha-music-expose-get",
+        )
+        current = (stored or {}).get("values") if isinstance(stored, dict) else None
+        if isinstance(current, dict) and current.get("expose_player_to_ha"):
+            await _music_assistant_api_command(
+                hass,
+                "config/players/save",
+                {
+                    "player_id": client_id,
+                    "values": {"expose_player_to_ha": False},
+                },
+                "ha-music-expose-reset",
+            )
     config = await _music_assistant_api_command(
         hass,
         "config/players/save",
@@ -519,13 +546,18 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
         if found is not None and not available:
             errors.append("player_offline")
 
+        entity_id = _find_entity(hass, player_id, player_name)
+        # 实体已经不在（被清理掉、HA 重启丢了登记）时 Music Assistant 里
+        # expose 往往仍是 True：同值 save 报 no changes、不发事件，实体就
+        # 永远补不回来。这种死角必须强制制造一次变化。
         try:
-            await _expose_web_player_to_ha(hass, player_id)
+            await _expose_web_player_to_ha(
+                hass, player_id, force=entity_id is None
+            )
         except Exception as err:  # noqa: BLE001
             errors.append(f"expose: {str(err)[:120]}")
 
-        entity_id = _find_entity(hass, player_id, player_name)
-        hunt_deadline = time.monotonic() + 6.0
+        hunt_deadline = time.monotonic() + 9.0
         while entity_id is None and time.monotonic() < hunt_deadline:
             await asyncio.sleep(0.4)
             entity_id = _find_entity(hass, player_id, player_name)
