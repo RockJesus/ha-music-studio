@@ -1,6 +1,10 @@
 {
   "domain": "ha_music_studio",
   "name": "HA Music Studio",
+  "categories": [
+    "media_entertainment.speakers_audio",
+    "media_entertainment.music_radio_services"
+  ],
   "codeowners": [
     "@RockJesus"
   ],
@@ -17,9 +21,5 @@
   "requirements": [
     "music-assistant-client"
   ],
-  "version": "2.5.1",
-  "categories": [
-    "media_entertainment.speakers_audio",
-    "media_entertainment.music_radio_services"
-  ]
+  "version": "2.5.2"
 }
