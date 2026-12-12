@@ -17,5 +17,9 @@
   "requirements": [
     "music-assistant-client"
   ],
-  "version": "2.5.0"
+  "version": "2.5.1",
+  "categories": [
+    "media_entertainment.speakers_audio",
+    "media_entertainment.music_radio_services"
+  ]
 }
