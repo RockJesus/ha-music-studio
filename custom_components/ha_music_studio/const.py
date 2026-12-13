@@ -13,6 +13,8 @@ WS_WEB_PLAYER_PAIR = "ha_music_studio/web_player_pair"
 WS_WEB_PLAYER_EXPOSE = "ha_music_studio/web_player_expose"
 WS_WEB_PLAYER_REGISTER = "ha_music_studio/web_player_register"
 WS_WEB_PLAYER_PRUNE = "ha_music_studio/web_player_prune"
+WS_PLAYER_REMOVE = "ha_music_studio/player_remove"
+WS_PLAYER_PRUNE_MA = "ha_music_studio/player_prune_ma"
 WS_BROWSE = "ha_music_studio/browse"
 WS_PLAYLISTS = "ha_music_studio/playlists"
 

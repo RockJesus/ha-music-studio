@@ -28,6 +28,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
     DOMAIN,
+    WS_PLAYER_PRUNE_MA,
+    WS_PLAYER_REMOVE,
     WS_WEB_PLAYER_EXPOSE,
     WS_WEB_PLAYER_PAIR,
     WS_WEB_PLAYER_PRUNE,
@@ -607,6 +609,85 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
         )
 
     websocket_api.async_register_command(hass, websocket_web_player_prune)
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): WS_PLAYER_REMOVE,
+            vol.Required("player_id"): str,
+        }
+    )
+    @websocket_api.async_response
+    async def websocket_player_remove(hass: HomeAssistant, connection, msg) -> None:
+        """Remove one player config from Music Assistant for good."""
+        mass = _ma_mass(hass)
+        if mass is None:
+            connection.send_error(
+                msg["id"], "ma_unavailable", "Music Assistant client unavailable"
+            )
+            return
+        player_id = str(msg.get("player_id") or "").strip()
+        if not player_id:
+            connection.send_error(
+                msg["id"], "invalid_player_id", "player_id is required"
+            )
+            return
+        try:
+            await mass.send_command("config/players/remove", player_id=player_id)
+        except Exception as err:  # noqa: BLE001
+            connection.send_error(msg["id"], "player_remove_failed", str(err)[:160])
+            return
+        connection.send_result(msg["id"], {"removed": player_id})
+
+    websocket_api.async_register_command(hass, websocket_player_remove)
+
+    @websocket_api.websocket_command(
+        {
+            vol.Required("type"): WS_PLAYER_PRUNE_MA,
+            vol.Optional("keep"): [str],
+        }
+    )
+    @websocket_api.async_response
+    async def websocket_player_prune_ma(hass: HomeAssistant, connection, msg) -> None:
+        """Drop browser players that are gone from Music Assistant's own list.
+
+        Music Assistant keeps every browser player it has ever seen, so a closed
+        tab leaves a "Web ..." entry behind forever. Only entries that are
+        currently unavailable and are not explicitly kept get removed; anything
+        online is left alone.
+        """
+        mass = _ma_mass(hass)
+        if mass is None:
+            connection.send_error(
+                msg["id"], "ma_unavailable", "Music Assistant client unavailable"
+            )
+            return
+        keep = {str(item) for item in (msg.get("keep") or []) if item}
+        removed: list[str] = []
+        skipped: list[str] = []
+        errors: list[str] = []
+        for player in list(getattr(mass.players, "players", []) or []):
+            player_id = str(getattr(player, "player_id", "") or "")
+            name = str(getattr(player, "name", "") or "")
+            if not player_id or player_id in keep:
+                continue
+            if not (name.startswith("Web ") or name.startswith("Web (")):
+                continue
+            if bool(getattr(player, "available", False)):
+                skipped.append(player_id)
+                continue
+            try:
+                await mass.send_command(
+                    "config/players/remove", player_id=player_id
+                )
+                removed.append(player_id)
+            except Exception as err:  # noqa: BLE001
+                errors.append(f"{player_id}: {err}"[:160])
+        connection.send_result(
+            msg["id"],
+            {"removed": removed, "skipped": skipped, "errors": errors[:5]},
+        )
+
+    websocket_api.async_register_command(hass, websocket_player_prune_ma)
 
     hass.http.register_view(SendspinProxyView(hass))
 
