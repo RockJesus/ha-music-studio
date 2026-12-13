@@ -348,6 +348,48 @@ def _normalize(text: Any) -> str:
     return " ".join(str(text or "").strip().lower().split())
 
 
+async def _remove_ma_player(hass: HomeAssistant, player_id: str) -> None:
+    """Delete a player config from Music Assistant, disabling it first if needed.
+
+    ``config/players/remove`` refuses players whose provider is still active
+    ("Can not remove config for an active player"). A browser player that MA
+    merely remembers stays registered, so disable it first and let the provider
+    drop it, then wipe the config.
+    """
+    mass = _ma_mass(hass)
+    if mass is None:
+        raise RuntimeError("Music Assistant client unavailable")
+
+    async def _remove() -> None:
+        await mass.send_command("config/players/remove", player_id=player_id)
+
+    try:
+        await _remove()
+        return
+    except Exception as err:  # noqa: BLE001
+        text = str(err).lower()
+        if "unavailable" not in text and "active" not in text:
+            raise
+
+    try:
+        await mass.send_command(
+            "config/players/save", player_id=player_id, values={"enabled": False}
+        )
+    except Exception:  # noqa: BLE001
+        pass
+
+    last: Exception | None = None
+    for _ in range(12):
+        await asyncio.sleep(0.5)
+        try:
+            await _remove()
+            return
+        except Exception as err:  # noqa: BLE001
+            last = err
+    if last is not None:
+        raise last
+
+
 def _find_ma_player(
     hass: HomeAssistant, client_id: str, name: str
 ) -> dict[str, Any] | None:
@@ -632,7 +674,7 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
             )
             return
         try:
-            await mass.send_command("config/players/remove", player_id=player_id)
+            await _remove_ma_player(hass, player_id)
         except Exception as err:  # noqa: BLE001
             connection.send_error(msg["id"], "player_remove_failed", str(err)[:160])
             return
@@ -676,9 +718,7 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
                 skipped.append(player_id)
                 continue
             try:
-                await mass.send_command(
-                    "config/players/remove", player_id=player_id
-                )
+                await _remove_ma_player(hass, player_id)
                 removed.append(player_id)
             except Exception as err:  # noqa: BLE001
                 errors.append(f"{player_id}: {err}"[:160])
