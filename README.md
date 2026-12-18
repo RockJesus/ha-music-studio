@@ -32,6 +32,7 @@
 - **自适应布局**：`full` / `compact` / `mini` 三档，按卡片宽高自动切换，sections 视图里随格子填满，不出现裁切或留白。
 - **多播放器抽屉**：切换、加入分组、拖动排序，抽屉状态只存在浏览器本地，不会改写你所在的仪表盘。
 - **本机播放**：在抽屉的「此设备」一行点 **连接** 后，浏览器通过 Sendspin 播放，Music Assistant 会自动生成对应 `media_player`；打开仪表盘不会自动注册播放器。
+- **自动清理**：关掉的标签页会在 Music Assistant 里留下一条 `Web ...` 播放器，集成每 20 分钟复查一次，连续两次仍不可用的浏览器播放器会被连同配置一起删掉；在线会话、正在播放的和非浏览器设备都不会被碰。抽屉里的「清理已下线的浏览器播放器」可以立刻手动清。
 
 Cards talk only to this integration's WebSocket API, so the card is useless without it — that is why it ships here instead of as a separate HACS plugin.
 

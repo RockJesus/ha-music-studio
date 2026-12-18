@@ -809,3 +809,56 @@ async def async_prune_web_players(
     if removed:
         _LOGGER.info("Pruned %d stale web players: %s", len(removed), removed)
     return removed, errors
+
+
+async def async_prune_ma_web_players(
+    hass: HomeAssistant, strikes: int = 2
+) -> tuple[list[str], list[str]]:
+    """Delete browser players from Music Assistant once their session is gone.
+
+    Music Assistant keeps every browser player it has ever seen: closing a tab
+    leaves a "Web ..." entry behind forever, and they pile up across browsers and
+    cache resets. A player that stays unavailable for several prune ticks is dead
+    weight, so drop its config. Anything reachable, or not a browser player, is
+    left untouched.
+    """
+    mass = _ma_mass(hass)
+    if mass is None:
+        return [], []
+
+    data = hass.data.setdefault(DOMAIN, {})
+    seen: dict[str, int] = dict(data.get("ma_prune_strikes") or {})
+    need = max(1, int(strikes or 1))
+    removed: list[str] = []
+    errors: list[str] = []
+    tracked: set[str] = set()
+
+    for player in list(getattr(mass.players, "players", []) or []):
+        player_id = str(getattr(player, "player_id", "") or "")
+        if not player_id:
+            continue
+        name = str(getattr(player, "name", "") or "")
+        if not name.startswith("Web "):
+            continue
+        if bool(getattr(player, "available", False)):
+            seen.pop(player_id, None)
+            continue
+        count = seen.get(player_id, 0) + 1
+        if count < need:
+            seen[player_id] = count
+            tracked.add(player_id)
+            continue
+        try:
+            await _remove_ma_player(hass, player_id)
+            removed.append(player_id)
+            seen.pop(player_id, None)
+        except Exception as err:  # noqa: BLE001 - one bad player must not stop the rest
+            errors.append(f"{player_id}: {err}"[:160])
+            seen[player_id] = count
+            tracked.add(player_id)
+
+    for stale in list(seen):
+        if stale not in tracked:
+            seen.pop(stale, None)
+    data["ma_prune_strikes"] = seen
+    return removed, errors

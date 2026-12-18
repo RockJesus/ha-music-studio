@@ -20,7 +20,11 @@ from .mass_client import DATA_CLIENT, DATA_TASK, async_open_client
 from .progress import async_register_progress_api
 from .queue import async_register_queue_api
 from .spectrum import async_register_websocket_api
-from .webplayer import async_prune_web_players, async_register_web_player_api
+from .webplayer import (
+    async_prune_ma_web_players,
+    async_prune_web_players,
+    async_register_web_player_api,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -94,6 +98,17 @@ async def _async_prune_stale_web_players(hass: HomeAssistant) -> None:
         return
     if removed or errors:
         _LOGGER.info("Web player prune: removed=%s errors=%s", removed, errors)
+    try:
+        dropped, drop_errors = await async_prune_ma_web_players(hass)
+    except Exception as err:  # noqa: BLE001 - 清理失败不能影响集成运行
+        _LOGGER.warning("Music Assistant web player prune failed: %s", err)
+        return
+    if dropped or drop_errors:
+        _LOGGER.info(
+            "Music Assistant web player prune: removed=%s errors=%s",
+            dropped,
+            drop_errors,
+        )
 
 
 async def _async_refresh_state(hass: HomeAssistant) -> None:
