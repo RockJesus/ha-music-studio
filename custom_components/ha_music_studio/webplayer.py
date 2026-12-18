@@ -686,6 +686,7 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
         {
             vol.Required("type"): WS_PLAYER_PRUNE_MA,
             vol.Optional("keep"): [str],
+            vol.Optional("strikes"): int,
         }
     )
     @websocket_api.async_response
@@ -693,9 +694,8 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
         """Drop browser players that are gone from Music Assistant's own list.
 
         Music Assistant keeps every browser player it has ever seen, so a closed
-        tab leaves a "Web ..." entry behind forever. Only entries that are
-        currently unavailable and are not explicitly kept get removed; anything
-        online is left alone.
+        tab leaves a "Web ..." entry behind forever. Removes entries with no live
+        session; `strikes` > 1 requires that many consecutive prune ticks first.
         """
         mass = _ma_mass(hass)
         if mass is None:
@@ -703,28 +703,15 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
                 msg["id"], "ma_unavailable", "Music Assistant client unavailable"
             )
             return
-        keep = {str(item) for item in (msg.get("keep") or []) if item}
-        removed: list[str] = []
-        skipped: list[str] = []
-        errors: list[str] = []
-        for player in list(getattr(mass.players, "players", []) or []):
-            player_id = str(getattr(player, "player_id", "") or "")
-            name = str(getattr(player, "name", "") or "")
-            if not player_id or player_id in keep:
-                continue
-            if not (name.startswith("Web ") or name.startswith("Web (")):
-                continue
-            if bool(getattr(player, "available", False)):
-                skipped.append(player_id)
-                continue
-            try:
-                await _remove_ma_player(hass, player_id)
-                removed.append(player_id)
-            except Exception as err:  # noqa: BLE001
-                errors.append(f"{player_id}: {err}"[:160])
+        try:
+            removed, errors = await async_prune_ma_web_players(
+                hass, strikes=int(msg.get("strikes") or 1)
+            )
+        except Exception as err:  # noqa: BLE001
+            connection.send_error(msg["id"], "player_prune_failed", str(err)[:160])
+            return
         connection.send_result(
-            msg["id"],
-            {"removed": removed, "skipped": skipped, "errors": errors[:5]},
+            msg["id"], {"removed": removed, "errors": errors[:5]}
         )
 
     websocket_api.async_register_command(hass, websocket_player_prune_ma)
@@ -811,16 +798,43 @@ async def async_prune_web_players(
     return removed, errors
 
 
+async def _has_live_web_entity(hass: HomeAssistant, name: str) -> bool:
+    """Return True when Home Assistant still reports a live entity for `name`.
+
+    Music Assistant usually keeps reporting closed browser tabs as available, so
+    availability alone cannot be trusted. A browser session that is really open
+    exposes a media_player entity that is not unavailable; a zombie tab does not.
+    """
+    if not name:
+        return False
+    from homeassistant.helpers import entity_registry as er
+
+    registry = er.async_get(hass)
+    for entry in registry.entities.values():
+        if entry.domain != "media_player":
+            continue
+        if str(getattr(entry, "platform", "") or "") != "music_assistant":
+            continue
+        if not entry.entity_id.startswith("media_player.web_"):
+            continue
+        state = hass.states.get(entry.entity_id)
+        if state is None or state.state in ("unavailable", "unknown"):
+            continue
+        if str(state.attributes.get("friendly_name") or "") == name:
+            return True
+    return False
+
+
 async def async_prune_ma_web_players(
-    hass: HomeAssistant, strikes: int = 2
+    hass: HomeAssistant, strikes: int = 3
 ) -> tuple[list[str], list[str]]:
     """Delete browser players from Music Assistant once their session is gone.
 
     Music Assistant keeps every browser player it has ever seen: closing a tab
     leaves a "Web ..." entry behind forever, and they pile up across browsers and
-    cache resets. A player that stays unavailable for several prune ticks is dead
-    weight, so drop its config. Anything reachable, or not a browser player, is
-    left untouched.
+    cache resets. A browser player is treated as dead when Music Assistant says it
+    is unavailable, or when it sits idle with no live media_player entity in Home
+    Assistant. Anything playing, paused, or backed by a live entity is kept.
     """
     mass = _ma_mass(hass)
     if mass is None:
@@ -838,9 +852,13 @@ async def async_prune_ma_web_players(
         if not player_id:
             continue
         name = str(getattr(player, "name", "") or "")
-        if not name.startswith("Web "):
+        if not name.startswith("Web"):
             continue
-        if bool(getattr(player, "available", False)):
+        state = str(getattr(getattr(player, "state", ""), "value", getattr(player, "state", "")))
+        alive = bool(getattr(player, "available", False)) and state not in ("idle", "off")
+        if not alive:
+            alive = await _has_live_web_entity(hass, name)
+        if alive:
             seen.pop(player_id, None)
             continue
         count = seen.get(player_id, 0) + 1
