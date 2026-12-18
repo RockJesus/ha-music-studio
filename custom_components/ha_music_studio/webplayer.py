@@ -707,8 +707,9 @@ async def async_register_web_player_api(hass: HomeAssistant) -> None:
             )
             return
         try:
+            strikes = int(msg.get("strikes") or 1)
             removed, errors = await async_prune_ma_web_players(
-                hass, strikes=int(msg.get("strikes") or 1)
+                hass, strikes=strikes, respect_grace=strikes > 1
             )
         except Exception as err:  # noqa: BLE001
             connection.send_error(msg["id"], "player_prune_failed", str(err)[:160])
@@ -834,7 +835,7 @@ async def _has_web_entity(hass: HomeAssistant, name: str) -> bool:
 
 
 async def async_prune_ma_web_players(
-    hass: HomeAssistant, strikes: int = 3
+    hass: HomeAssistant, strikes: int = 3, respect_grace: bool = True
 ) -> tuple[list[str], list[str]]:
     """Delete browser players from Music Assistant once their session is gone.
 
@@ -852,7 +853,7 @@ async def async_prune_ma_web_players(
     now = time.time()
     # 刚启动时 Music Assistant 的实体普遍还是 unavailable，这一轮不判生死。
     started = float(data.setdefault("started_at", now))
-    if now - started < PRUNE_BOOT_GRACE:
+    if respect_grace and now - started < PRUNE_BOOT_GRACE:
         return [], []
 
     seen: dict[str, int] = dict(data.get("ma_prune_strikes") or {})
