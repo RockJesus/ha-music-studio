@@ -39,6 +39,9 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# 启动后先别判生死：Music Assistant 的实体在这段时间普遍还是 unavailable。
+PRUNE_BOOT_GRACE = 30 * 60
+
 TICKET_TTL = 300
 PROXY_PATH = "/api/ha_music_studio/sendspin"
 MA_PAIR_COMMAND = "sendspin/pair_web_player"
@@ -798,12 +801,16 @@ async def async_prune_web_players(
     return removed, errors
 
 
-async def _has_live_web_entity(hass: HomeAssistant, name: str) -> bool:
-    """Return True when Home Assistant still reports a live entity for `name`.
+async def _has_web_entity(hass: HomeAssistant, name: str) -> bool:
+    """Return True when Home Assistant still has a registry entry for `name`.
 
-    Music Assistant usually keeps reporting closed browser tabs as available, so
-    availability alone cannot be trusted. A browser session that is really open
-    exposes a media_player entity that is not unavailable; a zombie tab does not.
+    Music Assistant keeps reporting closed browser tabs as available, so
+    availability alone cannot be trusted. A browser session that was really
+    registered owns a media_player.web_* registry entry; zombie tabs lose theirs
+    once the stale entity is pruned, so the entry is the durable signal. Its live
+    state is deliberately ignored: right after a Home Assistant restart every
+    Music Assistant entity reads unavailable for a while, and that must not be
+    mistaken for a dead session.
     """
     if not name:
         return False
@@ -818,9 +825,10 @@ async def _has_live_web_entity(hass: HomeAssistant, name: str) -> bool:
         if not entry.entity_id.startswith("media_player.web_"):
             continue
         state = hass.states.get(entry.entity_id)
-        if state is None or state.state in ("unavailable", "unknown"):
-            continue
-        if str(state.attributes.get("friendly_name") or "") == name:
+        friendly = str((state.attributes.get("friendly_name") if state else "") or "")
+        if not friendly:
+            friendly = str(entry.name or entry.original_name or "")
+        if friendly == name:
             return True
     return False
 
@@ -832,15 +840,21 @@ async def async_prune_ma_web_players(
 
     Music Assistant keeps every browser player it has ever seen: closing a tab
     leaves a "Web ..." entry behind forever, and they pile up across browsers and
-    cache resets. A browser player is treated as dead when Music Assistant says it
-    is unavailable, or when it sits idle with no live media_player entity in Home
-    Assistant. Anything playing, paused, or backed by a live entity is kept.
+    cache resets. A browser player counts as dead when Music Assistant says it is
+    unavailable, or when it sits idle without any media_player.web_* entity left
+    in Home Assistant. Playing, paused, and still-registered sessions are kept.
     """
     mass = _ma_mass(hass)
     if mass is None:
         return [], []
 
     data = hass.data.setdefault(DOMAIN, {})
+    now = time.time()
+    # 刚启动时 Music Assistant 的实体普遍还是 unavailable，这一轮不判生死。
+    started = float(data.setdefault("started_at", now))
+    if now - started < PRUNE_BOOT_GRACE:
+        return [], []
+
     seen: dict[str, int] = dict(data.get("ma_prune_strikes") or {})
     need = max(1, int(strikes or 1))
     removed: list[str] = []
@@ -854,10 +868,10 @@ async def async_prune_ma_web_players(
         name = str(getattr(player, "name", "") or "")
         if not name.startswith("Web"):
             continue
-        state = str(getattr(getattr(player, "state", ""), "value", getattr(player, "state", "")))
-        alive = bool(getattr(player, "available", False)) and state not in ("idle", "off")
+        state = getattr(getattr(player, "state", ""), "value", getattr(player, "state", ""))
+        alive = bool(getattr(player, "available", False)) and str(state) not in ("idle", "off")
         if not alive:
-            alive = await _has_live_web_entity(hass, name)
+            alive = await _has_web_entity(hass, name)
         if alive:
             seen.pop(player_id, None)
             continue

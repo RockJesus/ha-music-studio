@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 
 from homeassistant.config_entries import ConfigEntry
@@ -135,6 +136,8 @@ def _async_register_services(hass: HomeAssistant) -> None:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up a config entry."""
     data = hass.data.setdefault(DOMAIN, {})
+    # 启动宽限用：刚起来时 Music Assistant 实体还没恢复，别急着判死。
+    data.setdefault("started_at", time.time())
     url = str(entry.data.get(CONF_URL) or "")
     token = str(entry.data.get(CONF_TOKEN) or "")
     if not url or not token:
