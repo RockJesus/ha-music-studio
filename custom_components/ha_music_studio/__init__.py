@@ -170,8 +170,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         data["prune_stop"] = async_track_time_interval(hass, _prune_tick, PRUNE_INTERVAL)
     if data.get("ma_watch_stop") is None:
-        import time
-
         started = time.monotonic()
         watch = {"dead": 0, "reloads": 0}
 
