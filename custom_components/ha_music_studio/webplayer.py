@@ -803,15 +803,14 @@ async def async_prune_web_players(
 
 
 async def _has_web_entity(hass: HomeAssistant, name: str) -> bool:
-    """Return True when Home Assistant still has a registry entry for `name`.
+    """Return True when Home Assistant still has a usable entity for `name`.
 
     Music Assistant keeps reporting closed browser tabs as available, so
-    availability alone cannot be trusted. A browser session that was really
-    registered owns a media_player.web_* registry entry; zombie tabs lose theirs
-    once the stale entity is pruned, so the entry is the durable signal. Its live
-    state is deliberately ignored: right after a Home Assistant restart every
-    Music Assistant entity reads unavailable for a while, and that must not be
-    mistaken for a dead session.
+    availability alone cannot be trusted. A browser session that is really open
+    owns a media_player.web_* entity that is not unavailable; a zombie tab either
+    lost its entity to the stale-entity prune or left it unavailable. The entity
+    state is skipped only when the entity exists but has not reported yet, which
+    is the safe side.
     """
     if not name:
         return False
@@ -829,7 +828,11 @@ async def _has_web_entity(hass: HomeAssistant, name: str) -> bool:
         friendly = str((state.attributes.get("friendly_name") if state else "") or "")
         if not friendly:
             friendly = str(entry.name or entry.original_name or "")
-        if friendly == name:
+        if friendly != name:
+            continue
+        if state is None:
+            return True
+        if state.state not in ("unavailable", "unknown"):
             return True
     return False
 
